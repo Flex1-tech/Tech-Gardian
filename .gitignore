@@ -1,0 +1,40 @@
+# Environnements et secrets locaux
+.venv/
+venv/
+env/
+.env
+!.env.example
+
+# Python et outils de test
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Rapports et exports régénérables
+output/*
+!output/.gitkeep
+*.pdf
+*.md.bak
+rss_articles.csv
+rss_common_article_fields.csv
+rss_feeds_report.csv
+rss_fields_frequency.csv
+rss_schema_by_source.csv
+
+# Fichiers temporaires, journaux et sauvegardes
+*.log
+*.tmp
+*.temp
+*.bak
+*~
+
+# Éditeurs et système
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
