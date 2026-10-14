@@ -76,7 +76,7 @@ jobs:
 
       - name: Exécution des tests unitaires
         run: |
-          python -m unittest test_reports test_podcast test_consistency
+          python -m unittest test_reports test_podcast test_consistency test_audit_validation
 
       - name: Détermination sécurisée des paramètres
         id: params
@@ -163,3 +163,25 @@ jobs:
           name: tech-gardian-artifacts
           path: output/
           retention-days: 14
+
+      - name: Alerte Telegram en cas d'échec du workflow
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python -c "
+          import os, requests
+          token = os.environ.get('TELEGRAM_BOT_TOKEN')
+          chat_id = os.environ.get('TELEGRAM_CHAT_ID')
+          run_url = f\"{os.environ.get('SERVER_URL')}/{os.environ.get('REPO')}/actions/runs/{os.environ.get('RUN_ID')}\"
+          if token and chat_id:
+              text = f\"❌ <b>Échec critique du workflow Tech-Gardian CI</b>\n\nUne étape a échoué (tests ou dépendances).\n🔗 <a href='{run_url}'>Voir les logs GitHub Actions</a>\"
+              try:
+                  requests.post(f\"https://api.telegram.org/bot{token}/sendMessage\", json={\"chat_id\": chat_id, \"text\": text, \"parse_mode\": \"HTML\"}, timeout=10)
+              except Exception:
+                  pass
+          "

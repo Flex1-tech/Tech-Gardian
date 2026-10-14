@@ -348,7 +348,22 @@ def orchestrer_run(
     source: str = "manual",
     force: bool = False,
 ) -> int:
-    """Exécute l'ensemble du workflow selon les modes et paramètres."""
+    # Validation et bornage strict des paramètres
+    try:
+        limite = max(1, min(30, int(limite)))
+    except (ValueError, TypeError):
+        limite = 15
+
+    try:
+        duree = max(3.0, min(20.0, float(duree)))
+    except (ValueError, TypeError):
+        duree = 12.0
+
+    import re
+    if chat_id and not re.match(r"^-?\d+$", str(chat_id).strip()):
+        logger.warning(f"Identifiant chat_id invalide ignoré : {chat_id}")
+        chat_id = None
+
     debut_ts = time.time()
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     chat_par_defaut = os.getenv("TELEGRAM_CHAT_ID")
