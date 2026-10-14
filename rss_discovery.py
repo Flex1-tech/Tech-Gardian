@@ -1,5 +1,5 @@
 
-import httpx
+import requests
 from bs4 import BeautifulSoup
 from urllib.parse import urljoin
 
@@ -34,11 +34,11 @@ async def decouvrir_flux(client, url_site):
                 if flux.find("rss") or flux.find("feed"):
                     return url_flux
 
-            except httpx.HTTPError:
+            except Exception:
                 continue
 
         return None
 
-    except httpx.HTTPError as erreur:
+    except Exception as erreur:
         print(f"Erreur sur {url_site} : {erreur}")
         return None

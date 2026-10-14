@@ -63,6 +63,19 @@ class RapportsTests(unittest.TestCase):
             self.assertIn("https://example.com/article?x=1&y=2", contenu)
             self.assertNotIn("javascript:alert", contenu)
 
+    def test_note_de_verification_publiable_sans_metadonnees_internes(self):
+        with TemporaryDirectory() as repertoire:
+            markdown = Path(repertoire) / "rapport.md"
+            generer_markdown([{
+                "titre": "Article", "resume": "Résumé public.",
+                "note_verification_pdf": "Les résultats indépendants restent limités.",
+                "contradictions": [{"analyse": "Interne, ne doit pas être exporté"}],
+            }], "Test", markdown)
+            contenu = markdown.read_text(encoding="utf-8")
+            self.assertIn("Note de vérification", contenu)
+            self.assertIn("résultats indépendants", contenu)
+            self.assertNotIn("Interne, ne doit pas être exporté", contenu)
+
 
 if __name__ == "__main__":
     unittest.main()

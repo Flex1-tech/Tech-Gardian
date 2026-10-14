@@ -132,6 +132,7 @@ def generer_pdf(
         source = _texte_paragraphe(article["source"], "Source inconnue")
         date = _texte_paragraphe(article["date"], "Date inconnue")
         resume = _texte_paragraphe(article["resume"], "Aucun résumé disponible.")
+        note_verification = _texte_paragraphe(article.get("note_verification_pdf"))
         titre = _texte_paragraphe(article["titre"], "Sans titre")
         url = article["url"]
         ligne_lien = (
@@ -154,6 +155,12 @@ def generer_pdf(
             Paragraph(f"{position}. {titre}", styles["article"]), meta_article, Spacer(1, 7),
             Paragraph("<b>Résumé</b>", styles["normal"]), Paragraph(resume, styles["resume"]), ligne_lien,
         ]
+        if note_verification:
+            bloc.extend([
+                Spacer(1, 4),
+                Paragraph("<b>Note de vérification</b>", styles["normal"]),
+                Paragraph(note_verification, styles["resume"]),
+            ])
         elements.extend([KeepTogether(bloc), Spacer(1, 14)])
 
     if not articles_normalises:
@@ -189,6 +196,9 @@ def generer_markdown(
             f"- **Score de pertinence :** {score}", "",
             "### Résumé", "", article["resume"] or "Aucun résumé disponible.", "",
         ])
+        note_verification = str(article.get("note_verification_pdf") or "").strip()
+        if note_verification:
+            lignes.extend(["### Note de vérification", "", note_verification, ""])
         if article["url"]:
             lignes.extend([f"[Accéder à la publication originale]({article['url']})", ""])
         else:

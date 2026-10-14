@@ -154,13 +154,6 @@ def score_pertinence(article, theme, similarite):
     
 #AUTORITE
 
-def normaliser_texte(texte):
-    """Minuscules, sans accents, apostrophes droites."""
-    texte = (texte or "").lower().replace("’", "'")
-    texte = unicodedata.normalize("NFD", texte)
-    return "".join(c for c in texte if unicodedata.category(c) != "Mn")
- 
-
 POINTS_AUTEUR = 10
 POINTS_TYPE = {"officiel": 5, "scientifique": 5, "media": 3, "blog": 2, "autre": 1}
 POINTS_INSTITUTION = 5

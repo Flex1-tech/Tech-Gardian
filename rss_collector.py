@@ -1,5 +1,5 @@
 import asyncio
-import httpx
+import requests
 import feedparser
 import re
 from bs4 import BeautifulSoup
@@ -189,8 +189,8 @@ async def verifier_article(client, article):
             reponse = await client.head(url)
             if reponse.status_code in (403, 405, 429, 501):
                 reponse = await client.get(url)
-    except httpx.ConnectError:
-        article["lien_ok"] = False                       # domaine introuvable, connexion refusée
+    except Exception:
+        article["lien_ok"] = None                        # délai dépassé ou autre : incertain
         return
     except Exception:
         article["lien_ok"] = None                        # délai dépassé ou autre : incertain

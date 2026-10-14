@@ -1,0 +1,94 @@
+name: Tech-Gardian Revue Hebdo
+
+on:
+  # Déclché manuellement
+  workflow_dispatch:
+    inputs:
+      commande:
+        description: "Commande à exécuter"
+        required: false
+        default: "veille"
+      chat_id:
+        description: "Chat ID Telegram ciblé"
+        required: false
+      heures:
+        description: "Frequence en heures (pour planification)"
+        required: false
+        default: "24"
+
+  # Déclché par le Cloudflare Worker (POST dispatch)
+  repository_dispatch:
+    types: [tech-gardian-trigger]
+
+jobs:
+  generate:
+    name: Générer veille & podcast
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+    steps:
+      - nom : Cloturer le repo
+        uses : actions/checkout@v4
+
+      - nom : Configurer Python
+        uses : actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - nom : Installer les dépendances
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install feedparser requests reportlab pydantic google-genai beautifulsoup4
+
+      - nom : Exécuter le pipeline Tech-Gardian
+        env:
+          COMMANDE: ${{ inputs.commande }}
+          CHAT_ID: ${{ inputs.chat_id }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python -m pip install -e .
+          python pipeline.py --command ${{ inputs.commande }} --chat-id ${{ inputs.chat_id }}
+
+      - nom : Générer le rapport PDF
+        if: always()
+        run: |
+          if [ -f output/rapport.pdf ]; then
+            echo "PDF généré avec succès"
+            # Télécharger en artifact
+            zip -j tech-gardian-rapport.zip output/rapport.pdf output/rapport.md
+            upload-artifact:
+              name: rapport-tech-gardian
+              path: tech-gardian-rapport.zip
+          else
+            echo "Aucun PDF généré (aucun article exploitable)"
+          fi
+
+      - nom : Générer le podcast (si applicable)
+        if: always()
+        run: |
+          if [ -f output/podcast_script.json ]; then
+            echo "Script podcast généré"
+            zip -j tech-gardian-podcast.zip output/podcast_script.json
+            upload-artifact:
+              name: podcast-tech-gardian
+              path: tech-gardian-podcast.zip
+          else
+            echo "Aucun script podcast généré"
+          fi
+
+      - nom : Notifier sur Telegram
+        if: always()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          # Envoyer un statut au bot Telegram
+          STATUS="✅ Réussi" || STATUS="⚗️ Partiel" || STATUS="❌ Échec"
+          curl -s -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" \
+            -d chat_id="$TELEGRAM_CHAT_ID" \
+            -d text="Tech-Gardian : $STATUS - Pipeline terminé"
