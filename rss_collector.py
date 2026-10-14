@@ -1,6 +1,6 @@
 import asyncio
-import requests
 import feedparser
+import httpx
 import re
 from bs4 import BeautifulSoup
 from datetime import datetime, timezone

@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veille · Robotique & santé</title>
+<style>
+:root{--bg:#f6f4ef;--bg2:#fff;--ink:#14161c;--mute:#667085;--line:#e4e0d6;--acc:#0f766e;--acc2:#6d28d9;--ok:#15803d;--warn:#b45309;--bad:#b91c1c;--glow:rgba(15,118,110,.14);--r:20px}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0b0d12;--bg2:#12151c;--ink:#eef0f5;--mute:#8b93a7;--line:#222836;--acc:#2dd4bf;--acc2:#a78bfa;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--glow:rgba(45,212,191,.16)}}
+:root[data-theme=dark]{--bg:#0b0d12;--bg2:#12151c;--ink:#eef0f5;--mute:#8b93a7;--line:#222836;--acc:#2dd4bf;--acc2:#a78bfa;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--glow:rgba(45,212,191,.16)}
+*{box-sizing:border-box;margin:0}html{scroll-behavior:smooth}
+body{font:16px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;overflow-x:hidden}
+body:before{content:"";position:fixed;inset:-20% -10% auto;height:70vh;z-index:-1;background:radial-gradient(40% 50% at 20% 30%,var(--glow),transparent 70%),radial-gradient(35% 45% at 80% 20%,color-mix(in srgb,var(--acc2) 18%,transparent),transparent 70%);filter:blur(30px);animation:drift 14s ease-in-out infinite alternate}
+@keyframes drift{to{transform:translate3d(3%,6%,0) scale(1.08)}}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+nav{display:flex;justify-content:space-between;align-items:center;padding:22px 0}
+.logo{display:flex;gap:10px;align-items:center;font-weight:700;letter-spacing:-.01em}
+.logo i{width:30px;height:30px;border-radius:10px;background:linear-gradient(135deg,var(--acc),var(--acc2));display:grid;place-items:center;color:#fff;font-style:normal;font-size:16px}
+.ghost{background:var(--bg2);border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:8px 14px;font:inherit;font-size:14px;cursor:pointer;transition:.2s}
+.ghost:hover{border-color:var(--acc);transform:translateY(-1px)}
+header{padding:40px 0 28px;text-align:center}
+.pill{display:inline-flex;gap:8px;align-items:center;font-size:13px;color:var(--mute);border:1px solid var(--line);background:var(--bg2);padding:6px 14px;border-radius:999px}
+.pill b{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 25%,transparent)}
+h1{font:700 clamp(34px,6.4vw,64px)/1.04 ui-serif,Georgia,"Times New Roman",serif;letter-spacing:-.03em;margin:22px auto 16px;max-width:15ch}
+h1 span{background:linear-gradient(100deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--mute);max-width:52ch;margin:0 auto 30px;font-size:17px}
+.cta{display:inline-flex;gap:10px;align-items:center;font-weight:600;font-size:16px;font-family:inherit;color:#fff;border:0;border-radius:999px;padding:16px 30px;cursor:pointer;background:linear-gradient(135deg,var(--acc),var(--acc2));box-shadow:0 12px 34px -10px var(--acc2);transition:.25s}
+.cta:hover{transform:translateY(-2px) scale(1.02)}.cta:disabled{opacity:.7;cursor:wait;transform:none}
+.cta svg{width:18px;height:18px}
+.steps{display:none;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:26px}
+.steps.on{display:flex}
+.step{font-size:13px;padding:7px 13px;border-radius:999px;border:1px solid var(--line);color:var(--mute);background:var(--bg2);transition:.3s}
+.step.run{color:var(--ink);border-color:var(--acc);animation:pulse 1.2s infinite}
+.step.done{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 50%,var(--line))}
+.step.done:before{content:"✓ "}
+@keyframes pulse{50%{box-shadow:0 0 0 6px var(--glow)}}
+.err{display:none;margin:22px auto 0;max-width:560px;padding:12px 16px;border-radius:14px;background:color-mix(in srgb,var(--warn) 14%,var(--bg2));border:1px solid color-mix(in srgb,var(--warn) 40%,var(--line));font-size:14px}
+.err.on{display:block}
+#res{display:none;padding-bottom:80px}#res.on{display:block}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:34px 0 22px}
+.stat{background:var(--bg2);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px}
+.stat b{display:block;font:700 34px/1.1 ui-serif,Georgia,serif;letter-spacing:-.02em}
+.stat span{color:var(--mute);font-size:13px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0 22px}
+.bar input,.bar select{font:inherit;font-size:14px;color:var(--ink);background:var(--bg2);border:1px solid var(--line);border-radius:999px;padding:10px 16px;outline:0}
+.bar input{flex:1;min-width:200px}.bar input:focus,.bar select:focus{border-color:var(--acc)}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:22px}
+.chip{font:inherit;font-size:13px;cursor:pointer;color:var(--mute);background:transparent;border:1px solid var(--line);border-radius:999px;padding:6px 13px;transition:.2s}
+.chip.on{color:#fff;background:var(--acc);border-color:var(--acc)}
+.grid{display:grid;gap:16px}
+.card{display:grid;grid-template-columns:auto 1fr;gap:20px;background:var(--bg2);border:1px solid var(--line);border-radius:var(--r);padding:22px;transition:.25s;animation:in .5s both}
+.card:hover{transform:translateY(-3px);border-color:color-mix(in srgb,var(--acc) 50%,var(--line));box-shadow:0 18px 40px -22px var(--acc)}
+@keyframes in{from{opacity:0;transform:translateY(14px)}}
+.ring{--p:0;--c:var(--ok);width:68px;height:68px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--c) calc(var(--p)*1%),var(--line) 0)}
+.ring span{width:54px;height:54px;border-radius:50%;background:var(--bg2);display:grid;place-items:center;font:700 19px ui-serif,Georgia,serif}
+.meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12.5px;color:var(--mute);margin-bottom:6px}
+.tag{padding:2px 9px;border-radius:999px;border:1px solid var(--line)}
+.tag.ok{color:var(--ok)}.tag.w{color:var(--warn)}.tag.b{color:var(--bad)}.tag.ia{color:var(--acc2)}
+.card h3{font:600 20px/1.25 ui-serif,Georgia,serif;letter-spacing:-.01em;margin-bottom:8px}
+.card h3 a{color:inherit;text-decoration:none}.card h3 a:hover{color:var(--acc)}
+.card p{color:var(--mute);font-size:15px}
+.more{margin-top:12px;font:inherit;font-size:13px;color:var(--acc);background:none;border:0;cursor:pointer;padding:0}
+.det{display:none;margin-top:14px;gap:9px}.det.on{display:grid}
+.row{display:grid;grid-template-columns:96px 1fr 40px;gap:10px;align-items:center;font-size:13px;color:var(--mute)}
+.row i{height:7px;border-radius:9px;background:var(--line);overflow:hidden}
+.row i u{display:block;height:100%;border-radius:9px;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .8s}
+.vide{text-align:center;color:var(--mute);padding:40px}
+footer{text-align:center;color:var(--mute);font-size:13px;padding:30px 0 50px}
+@media(max-width:560px){.card{grid-template-columns:1fr}.ring{width:58px;height:58px}.ring span{width:46px;height:46px;font-size:16px}}
+@media(prefers-reduced-motion:reduce){*,:before{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav><div class="logo"><i>◈</i>Veille</div><button class="ghost" id="theme" aria-label="Changer de thème">◐ Thème</button></nav>
+<header>
+  <span class="pill"><b></b><span id="live">Prêt</span></span>
+  <h1>Votre veille en <span>robotique & santé</span></h1>
+  <p class="sub">Les actualités les plus pertinentes, notées pour leur fiabilité, résumées en français.</p>
+  <button class="cta" id="go"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h8l-1 8 10-12h-8z"/></svg><span>Générer ma veille</span></button>
+  <div class="steps" id="steps"></div>
+  <div class="err" id="err" role="status"></div>
+</header>
+<main id="res">
+  <section class="stats" id="stats"></section>
+  <div class="bar">
+    <input id="q" type="search" placeholder="Rechercher un titre, une source…" aria-label="Rechercher">
+    <select id="tri" aria-label="Trier"><option value="score">Meilleur score</option><option value="date">Plus récent</option></select>
+    <button class="ghost" id="pdf">⬇ PDF</button>
+  </div>
+  <div class="chips" id="chips"></div>
+  <div class="grid" id="list"></div>
+</main>
+<footer>Score de fiabilité inspiré du test CRAAP · le résumé IA sert uniquement à l’affichage</footer>
+</div>
+<script>
+const API="/api/veille", $=s=>document.querySelector(s);
+const ETAPES=["Collecte","Traitement","Enrichissement","Résumé IA","Score"];
+const CATS={actualite:"Actualité",pertinence:"Pertinence",autorite:"Autorité",precision:"Précision",but:"Finalité"};
+let data=[],source="",demo=false;
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const nd=v=>v==null||v===""?'<em>non disponible</em>':esc(v);
+const fmt=d=>d?new Date(d).toLocaleDateString("fr-FR",{day:"numeric",month:"short",year:"numeric"}):null;
+const couleur=s=>s>=75?"var(--ok)":s>=50?"var(--warn)":"var(--bad)";
+
+$("#theme").onclick=()=>{const r=document.documentElement,d=getComputedStyle(r).getPropertyValue("--bg").trim()==="#0b0d12";r.dataset.theme=d?"light":"dark"};
+
+function etapes(i){$("#steps").innerHTML=ETAPES.map((e,k)=>`<span class="step ${k<i?"done":k===i?"run":""}">${e}</span>`).join("")}
+
+async function lancer(){
+  const b=$("#go");b.disabled=true;b.lastElementChild.textContent="Analyse en cours…";
+  $("#steps").classList.add("on");$("#err").classList.remove("on");$("#live").textContent="Traitement";
+  let i=0;etapes(0);const t=setInterval(()=>etapes(Math.min(++i,ETAPES.length-1)),4500);
+  try{
+    const r=await fetch(API+(demo?"":"?force=true"));
+    if(!r.ok)throw new Error((await r.json().catch(()=>({}))).detail||"Erreur "+r.status);
+    const resultat=await r.json();
+    if(resultat.avertissement){$("#err").textContent=resultat.avertissement;$("#err").classList.add("on")}
+    afficher(resultat.articles);
+  }catch(e){
+    $("#err").innerHTML="Serveur injoignable ("+esc(e.message)+"). Affichage de <b>données de démonstration</b>.";
+    $("#err").classList.add("on");demo=true;afficher(DEMO);
+  }
+  clearInterval(t);etapes(ETAPES.length);
+  b.disabled=false;b.lastElementChild.textContent="Actualiser";$("#live").textContent="À jour · "+new Date().toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"});
+}
+
+function afficher(a){
+  data=a||[];source="";
+  const moy=data.length?Math.round(data.reduce((s,x)=>s+(x.score||0),0)/data.length):0;
+  const nsrc=new Set(data.map(x=>x.source)).size,ia=data.filter(x=>x.resume_ia).length;
+  $("#stats").innerHTML=[[data.length,"articles retenus"],[moy+"/100","score moyen"],[nsrc,"sources"],[ia,"résumés IA"]].map(([v,l])=>`<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
+  $("#chips").innerHTML=["",...new Set(data.map(x=>x.source))].map(s=>`<button class="chip ${s===""?"on":""}" data-s="${esc(s)}">${s===""?"Toutes":esc(s)}</button>`).join("");
+  $("#res").classList.add("on");liste();
+  setTimeout(()=>$("#res").scrollIntoView({behavior:"smooth"}),150);
+}
+
+function liste(){
+  const q=$("#q").value.toLowerCase(),tri=$("#tri").value;
+  const v=data.filter(x=>(!source||x.source===source)&&((x.titre||"")+(x.source||"")+(x.resume||"")).toLowerCase().includes(q))
+    .sort((a,b)=>tri==="date"?new Date(b.date||0)-new Date(a.date||0):(b.score||0)-(a.score||0));
+  $("#list").innerHTML=v.length?v.map((x,i)=>carte(x,i)).join(""):'<p class="vide">Aucun article ne correspond.</p>';
+  document.querySelectorAll(".row u").forEach(u=>u.style.width=u.dataset.w+"%");
+}
+
+function carte(x,i){
+  const s=x.score??0,lien=x.lien_ok===true?'<span class="tag ok">lien vérifié</span>':x.lien_ok===false?'<span class="tag b">lien cassé</span>':'<span class="tag w">non vérifié</span>';
+  const url=/^https?:\/\//.test(x.url||"")?esc(x.url):"#";
+  const det=Object.entries(x.detail||{}).map(([k,p])=>`<div class="row"><span>${CATS[k]||esc(k)}</span><i><u data-w="${p*5}" style="width:0"></u></i><b>${p}/20</b></div>`).join("");
+  return `<article class="card" style="animation-delay:${Math.min(i,8)*60}ms">
+  <div class="ring" style="--p:${s};--c:${couleur(s)}" title="Score de fiabilité"><span>${s}</span></div>
+  <div><div class="meta"><b>${esc(x.source)}</b><span>${fmt(x.date)||"date non disponible"}</span>${lien}${x.resume_ia?'<span class="tag ia">résumé généré par IA</span>':""}</div>
+  <h3><a href="${url}" target="_blank" rel="noopener noreferrer">${esc(x.titre)}</a></h3>
+  <p>${x.resume?esc(x.resume):"<em>Résumé non disponible</em>"}</p>
+  <p style="font-size:13px;margin-top:8px">Auteur : ${nd(x.auteur)}</p>
+  ${det?`<button class="more" aria-expanded="false">Voir le détail du score ▾</button><div class="det">${det}</div>`:""}</div></article>`;
+}
+
+document.addEventListener("click",e=>{
+  const c=e.target.closest(".chip");if(c){source=c.dataset.s;document.querySelectorAll(".chip").forEach(k=>k.classList.toggle("on",k===c));liste()}
+  const m=e.target.closest(".more");if(m){const d=m.nextElementSibling.classList.toggle("on");m.setAttribute("aria-expanded",d);m.textContent=d?"Masquer le détail ▴":"Voir le détail du score ▾"}
+});
+$("#q").oninput=liste;$("#tri").onchange=liste;$("#go").onclick=lancer;
+$("#pdf").onclick=()=>{if(demo)alert("Le PDF nécessite le serveur.");else location.href="/api/pdf"};
+
+const DEMO=[
+{titre:"Un exosquelette léger aide des patients à remarcher",url:"https://example.org/1",source:"IEEE Spectrum",date:new Date(Date.now()-864e5).toISOString(),resume:"Une équipe présente un exosquelette de rééducation plus léger, testé auprès de patients après un AVC.",resume_ia:true,auteur:"Jane Doe",lien_ok:true,score:92,detail:{actualite:20,pertinence:18,autorite:17,precision:17,but:20}},
+{titre:"Robotic surgery: nouvelles données sur la précision",url:"https://example.org/2",source:"Medical Xpress",date:new Date(Date.now()-5*864e5).toISOString(),resume:"Une étude compare la chirurgie assistée par robot aux techniques classiques.",resume_ia:false,auteur:null,lien_ok:null,score:71,detail:{actualite:17,pertinence:14,autorite:8,precision:12,but:20}},
+{titre:"Un robot d’assistance testé dans un hôpital",url:"https://example.org/3",source:"Robohub",date:null,resume:"",resume_ia:false,auteur:"Rédaction",lien_ok:false,score:48,detail:{actualite:3,pertinence:12,autorite:7,precision:6,but:14}}];
+</script>
+</body>
+</html>

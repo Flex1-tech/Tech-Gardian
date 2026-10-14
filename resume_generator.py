@@ -4,6 +4,7 @@
 import os
 import json
 import logging
+import time
 from itertools import islice
 from typing import List
 
@@ -15,7 +16,23 @@ from editorial_contract import SyntheseEditoriale, preparer_contexte_editorial, 
 
 load_dotenv()
 
-MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+MODEL_FALLBACKS = (
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-flash-latest",
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+)
+MAX_MODEL_ATTEMPTS = 3
+MODEL_CACHE_SECONDS = 300
+_model_cache = {"expires_at": 0.0, "names": ()}
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +47,43 @@ def get_client():
     except ImportError as exc:
         raise RuntimeError("La dépendance google-genai est requise pour résumer") from exc
     return genai.Client(api_key=api_key)
+
+
+def _available_flash_models(client):
+    now = time.monotonic()
+    if now < _model_cache["expires_at"]:
+        return set(_model_cache["names"])
+
+    names = set()
+    for model in client.models.list():
+        name = (getattr(model, "name", None) or "").removeprefix("models/")
+        actions = getattr(model, "supported_actions", None) or []
+        if (
+            name.startswith("gemini-")
+            and "flash" in name.lower()
+            and not any(part in name.lower() for part in ("image", "tts"))
+            and "generateContent" in actions
+        ):
+            names.add(name)
+
+    if not names:
+        raise RuntimeError("Aucun modèle Gemini Flash compatible n'est disponible")
+
+    _model_cache.update(
+        expires_at=now + MODEL_CACHE_SECONDS,
+        names=tuple(names),
+    )
+    return names
+
+
+def _model_candidates(client):
+    available = _available_flash_models(client)
+    configured = MODEL.removeprefix("models/")
+    ordered = [configured, *MODEL_FALLBACKS]
+    ordered.extend(sorted(available - set(ordered)))
+    return [name for name in dict.fromkeys(ordered) if name in available][
+        :MAX_MODEL_ATTEMPTS
+    ]
 
 
 # --------------------------------------------------
@@ -142,6 +196,7 @@ Ne modifie jamais les identifiants.
 def resumer_lot(lot):
     try:
         from google.genai import types
+        from google.genai.errors import APIError
     except ImportError as exc:
         raise RuntimeError("La dépendance google-genai est requise pour résumer") from exc
 
@@ -152,15 +207,36 @@ def resumer_lot(lot):
     )
 
     client = get_client()
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=LotFiches,
-            temperature=0.2,
-        ),
-    )
+    candidates = _model_candidates(client)
+    last_error = None
+    response = None
+    for index, model in enumerate(candidates):
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=LotFiches,
+                    temperature=0.2,
+                ),
+            )
+            if index:
+                logger.info("Résumé généré avec le modèle Gemini de repli %s", model)
+            break
+        except APIError as exc:
+            if exc.code not in (404, 429, 500, 502, 503, 504):
+                raise
+            last_error = exc
+            logger.warning(
+                "Modèle Gemini %s indisponible (HTTP %s); essai du suivant",
+                model,
+                exc.code,
+            )
+    else:
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("Aucun modèle Gemini n'a pu être essayé")
 
     # Le SDK valide la réponse selon le schéma demandé.
     resultat = response.parsed
@@ -222,8 +298,11 @@ def generer_resumes(
     for lot in decouper_lots(prepares, taille_lot):
         try:
             fiches = resumer_lot(lot)
-        except Exception:
-            logger.exception("Échec du traitement d'un lot")
+        except Exception as exc:
+            logger.warning(
+                "Échec du résumé du lot après les essais de repli : %s",
+                exc,
+            )
             raise
 
         for element in lot:

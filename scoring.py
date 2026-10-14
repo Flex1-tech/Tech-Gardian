@@ -23,7 +23,7 @@ def lire_date(valeur):
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 #ACTUALITES
-points_actu = {"date":8 , "recence":6, "liens":6}
+points_actu = {"date":8 , "recence":6, "lien":6}
 
 def score_actualite(article):
     detail= {"date":0, "recence":0, "lien":0}
