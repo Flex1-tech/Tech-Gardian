@@ -1,0 +1,1151 @@
+{
+    "date_execution": "2026-10-14T07:34:40.842763+00:00",
+    "statuts_sources": {
+        "medtechintelligence": {
+            "active": true,
+            "dernier_article": "2026-10-08 20:40:46+00:00",
+            "erreur": null
+        },
+        "nature_bme": {
+            "active": true,
+            "dernier_article": "2026-10-13 00:00:00+00:00",
+            "erreur": null
+        },
+        "medicaldevice_network": {
+            "active": false,
+            "dernier_article": null,
+            "erreur": "Client error '403 Forbidden' for url 'https://medicaldevice-network.com/feed/'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/403"
+        },
+        "techno_science": {
+            "active": false,
+            "dernier_article": null,
+            "erreur": "Client error '404 Not Found' for url 'https://www.techno-science.net/flux-rss.xml'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/404"
+        },
+        "medicalxpress": {
+            "active": true,
+            "dernier_article": "2026-10-14 05:00:01+00:00",
+            "erreur": null
+        },
+        "therobotreport": {
+            "active": true,
+            "dernier_article": "2026-10-13 23:22:05+00:00",
+            "erreur": null
+        },
+        "techxplore_medtech": {
+            "active": false,
+            "dernier_article": null,
+            "erreur": "Client error '404 Not Found' for url 'https://techxplore.com/rss-feed/medical-tech-news/'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/404"
+        },
+        "ieee_spectrum_robotics": {
+            "active": true,
+            "dernier_article": "2026-10-13 15:02:04+00:00",
+            "erreur": null
+        },
+        "medical_futurist": {
+            "active": true,
+            "dernier_article": "2026-10-12 07:01:09+00:00",
+            "erreur": null
+        },
+        "surgical_robotics_technology": {
+            "active": true,
+            "dernier_article": "2026-10-13 13:33:12+00:00",
+            "erreur": null
+        },
+        "massdevice": {
+            "active": false,
+            "dernier_article": null,
+            "erreur": "Client error '403 Forbidden' for url 'https://www.massdevice.com/feed/'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/403"
+        },
+        "sciencedaily_tech": {
+            "active": true,
+            "dernier_article": "2026-10-14 01:41:55+00:00",
+            "erreur": null
+        },
+        "sciencedaily_sante": {
+            "active": true,
+            "dernier_article": "2026-10-14 04:39:11+00:00",
+            "erreur": null
+        },
+        "medicaldesignandoutsourcing": {
+            "active": true,
+            "dernier_article": "2026-09-17 18:15:17+00:00",
+            "erreur": null
+        },
+        "robohub": {
+            "active": true,
+            "dernier_article": "2026-10-12 07:51:21+00:00",
+            "erreur": null
+        },
+        "devicetalks": {
+            "active": true,
+            "dernier_article": "2026-10-09 23:09:54+00:00",
+            "erreur": null
+        }
+    },
+    "articles": [
+        {
+            "titre": "Robotic surgery enables effective and safe repair of hard-to-reach abdominal hernias",
+            "url": "https://medicalxpress.com/news/2026-10-robotic-surgery-enables-effective-safe.html",
+            "source": "Medical Xpress",
+            "source_id": "medicalxpress",
+            "date": "2026-10-13 21:20:10+00:00",
+            "resume": "Surgeons have shown that robotic technology can help repair a rare and difficult type of hernia that develops along the side of the abdomen. These hernias are hard to treat because they form near the ribs, pelvis, muscles, nerves and blood vessels.",
+            "auteur": null,
+            "auteurs": [],
+            "contact": null,
+            "nb_liens_externes": 0,
+            "lien_ok": null,
+            "similarite": 0.15200431271989373,
+            "score_pertinence": 18,
+            "detail_pertinence": {
+                "specifiques_titre": [
+                    "robotic surgery"
+                ],
+                "specifiques_resume": [],
+                "mots_robotique": [
+                    "robot"
+                ],
+                "mots_sante": [
+                    "surgery",
+                    "blood"
+                ],
+                "paires_titre": 1,
+                "paires_resume": 0,
+                "total_pondere": 4,
+                "points_mots_cles": 14,
+                "similarite": 0.152,
+                "points_similarite": 4
+            },
+            "score": 61,
+            "detail_score": {
+                "actualite": {
+                    "points": 14,
+                    "detail": {
+                        "date": 8,
+                        "recence": 6,
+                        "lien": 0
+                    }
+                },
+                "pertinence": {
+                    "points": 18,
+                    "detail": {
+                        "specifiques_titre": [
+                            "robotic surgery"
+                        ],
+                        "specifiques_resume": [],
+                        "mots_robotique": [
+                            "robot"
+                        ],
+                        "mots_sante": [
+                            "surgery",
+                            "blood"
+                        ],
+                        "paires_titre": 1,
+                        "paires_resume": 0,
+                        "total_pondere": 4,
+                        "points_mots_cles": 14,
+                        "similarite": 0.152,
+                        "points_similarite": 4
+                    }
+                },
+                "autorite": {
+                    "points": 3,
+                    "detail": {
+                        "auteur": 0,
+                        "type": 3,
+                        "institution": 0
+                    }
+                },
+                "precision": {
+                    "points": 6,
+                    "detail": {
+                        "auteurs": 0,
+                        "references": 0,
+                        "resume": 6
+                    }
+                },
+                "but": {
+                    "points": 20,
+                    "detail": {
+                        "finalite": "information",
+                        "points": 20
+                    }
+                }
+            }
+        },
+        {
+            "titre": "XCath Robotics’ Iris System Accepted into FDA TAP Program for Robotic Stroke Treatment",
+            "url": "https://www.surgicalroboticstechnology.com/news/xcath-robotics-iris-system-accepted-into-fda-tap-program-for-robotic-stroke-treatment/",
+            "source": "Surgical Robotics Technology",
+            "source_id": "surgical_robotics_technology",
+            "date": "2026-10-08 14:48:33+00:00",
+            "resume": "The U.S. Food and Drug Administration (FDA) has accepted XCath’s Iris Surgical Robotic System into its Total Product Life Cycle Advisory Program (TAP) Pilot. The system is intended for remote robotic-assisted mechanical thrombectomy in patients with acute ischemic stroke. XCath is a medical device company advancing endovascular surgical robotics, and the FDA’s decision comes after […]",
+            "auteur": null,
+            "auteurs": [
+                "Surgical Robotics Technology"
+            ],
+            "contact": null,
+            "nb_liens_externes": 0,
+            "lien_ok": null,
+            "similarite": 0.29408460408754694,
+            "score_pertinence": 17,
+            "detail_pertinence": {
+                "specifiques_titre": [],
+                "specifiques_resume": [
+                    "surgical robot",
+                    "robotic-assisted"
+                ],
+                "mots_robotique": [
+                    "robot"
+                ],
+                "mots_sante": [
+                    "medic",
+                    "surgical",
+                    "patient"
+                ],
+                "paires_titre": 0,
+                "paires_resume": 1,
+                "total_pondere": 3,
+                "points_mots_cles": 11,
+                "similarite": 0.294,
+                "points_similarite": 6
+            },
+            "score": 60,
+            "detail_score": {
+                "actualite": {
+                    "points": 14,
+                    "detail": {
+                        "date": 8,
+                        "recence": 6,
+                        "lien": 0
+                    }
+                },
+                "pertinence": {
+                    "points": 17,
+                    "detail": {
+                        "specifiques_titre": [],
+                        "specifiques_resume": [
+                            "surgical robot",
+                            "robotic-assisted"
+                        ],
+                        "mots_robotique": [
+                            "robot"
+                        ],
+                        "mots_sante": [
+                            "medic",
+                            "surgical",
+                            "patient"
+                        ],
+                        "paires_titre": 0,
+                        "paires_resume": 1,
+                        "total_pondere": 3,
+                        "points_mots_cles": 11,
+                        "similarite": 0.294,
+                        "points_similarite": 6
+                    }
+                },
+                "autorite": {
+                    "points": 3,
+                    "detail": {
+                        "auteur": 0,
+                        "type": 3,
+                        "institution": 0
+                    }
+                },
+                "precision": {
+                    "points": 6,
+                    "detail": {
+                        "auteurs": 0,
+                        "references": 0,
+                        "resume": 6
+                    }
+                },
+                "but": {
+                    "points": 20,
+                    "detail": {
+                        "finalite": "information",
+                        "points": 20
+                    }
+                }
+            }
+        },
+        {
+            "titre": "SS Innovations Submits Response to FDA Request",
+            "url": "https://www.surgicalroboticstechnology.com/news/ss-innovations-submits-response-to-fda-request/",
+            "source": "Surgical Robotics Technology",
+            "source_id": "surgical_robotics_technology",
+            "date": "2026-10-13 13:28:10+00:00",
+            "resume": "SS Innovations International, Inc. has announced that, on October 5, 2026, the Company submitted its response to a request for additional information letter (the “AINN”) received from the United States Food and Drug Administration (the “FDA”) with regard to the Company’s 510(k) submission for its SSi Mantra surgical robotic system (the “SSi Mantra”). The Company’s […]",
+            "auteur": null,
+            "auteurs": [
+                "Surgical Robotics Technology"
+            ],
+            "contact": null,
+            "nb_liens_externes": 0,
+            "lien_ok": null,
+            "similarite": 0.11075624757197758,
+            "score_pertinence": 11,
+            "detail_pertinence": {
+                "specifiques_titre": [],
+                "specifiques_resume": [
+                    "surgical robot"
+                ],
+                "mots_robotique": [
+                    "robot"
+                ],
+                "mots_sante": [
+                    "surgical"
+                ],
+                "paires_titre": 0,
+                "paires_resume": 1,
+                "total_pondere": 2,
+                "points_mots_cles": 8,
+                "similarite": 0.111,
+                "points_similarite": 3
+            },
+            "score": 54,
+            "detail_score": {
+                "actualite": {
+                    "points": 14,
+                    "detail": {
+                        "date": 8,
+                        "recence": 6,
+                        "lien": 0
+                    }
+                },
+                "pertinence": {
+                    "points": 11,
+                    "detail": {
+                        "specifiques_titre": [],
+                        "specifiques_resume": [
+                            "surgical robot"
+                        ],
+                        "mots_robotique": [
+                            "robot"
+                        ],
+                        "mots_sante": [
+                            "surgical"
+                        ],
+                        "paires_titre": 0,
+                        "paires_resume": 1,
+                        "total_pondere": 2,
+                        "points_mots_cles": 8,
+                        "similarite": 0.111,
+                        "points_similarite": 3
+                    }
+                },
+                "autorite": {
+                    "points": 3,
+                    "detail": {
+                        "auteur": 0,
+                        "type": 3,
+                        "institution": 0
+                    }
+                },
+                "precision": {
+                    "points": 6,
+                    "detail": {
+                        "auteurs": 0,
+                        "references": 0,
+                        "resume": 6
+                    }
+                },
+                "but": {
+                    "points": 20,
+                    "detail": {
+                        "finalite": "information",
+                        "points": 20
+                    }
+                }
+            }
+        },
+        {
+            "titre": "How Vitestro’s first-of-its-kind Aletta robot autonomously draws blood",
+            "url": "https://www.medicaldesignandoutsourcing.com/vitestro-aletta-autonomous-robotic-phlebotomy-blood-draws/",
+            "source": "Medical Design & Outsourcing",
+            "source_id": "medicaldesignandoutsourcing",
+            "date": "2026-09-01 16:20:19+00:00",
+            "resume": "Vitestro’s first-of-its-kind Aletta robotic phlebotomy device draws blood autonomously from “placing the tourniquet to applying the bandage,” in the company’s words. FDA granted de novo classification for Vitestro’s Aletta system in August 2026, calling it an “innovative approach to blood collection” that could help address a critical public health need. “Blood draws are one of…",
+            "auteur": "Skyler Rivera",
+            "auteurs": [
+                "Skyler Rivera"
+            ],
+            "contact": null,
+            "nb_liens_externes": 0,
+            "lien_ok": null,
+            "similarite": 0.12780169405727787,
+            "score_pertinence": 11,
+            "detail_pertinence": {
+                "specifiques_titre": [],
+                "specifiques_resume": [],
+                "mots_robotique": [
+                    "robot"
+                ],
+                "mots_sante": [
+                    "health",
+                    "blood"
+                ],
+                "paires_titre": 1,
+                "paires_resume": 0,
+                "total_pondere": 2,
+                "points_mots_cles": 8,
+                "similarite": 0.128,
+                "points_similarite": 3
+            },
+            "score": 60,
+            "detail_score": {
+                "actualite": {
+                    "points": 10,
+                    "detail": {
+                        "date": 8,
+                        "recence": 2,
+                        "lien": 0
+                    }
+                },
+                "pertinence": {
+                    "points": 11,
+                    "detail": {
+                        "specifiques_titre": [],
+                        "specifiques_resume": [],
+                        "mots_robotique": [
+                            "robot"
+                        ],
+                        "mots_sante": [
+                            "health",
+                            "blood"
+                        ],
+                        "paires_titre": 1,
+                        "paires_resume": 0,
+                        "total_pondere": 2,
+                        "points_mots_cles": 8,
+                        "similarite": 0.128,
+                        "points_similarite": 3
+                    }
+                },
+                "autorite": {
+                    "points": 13,
+                    "detail": {
+                        "auteur": 10,
+                        "type": 3,
+                        "institution": 0
+                    }
+                },
+                "precision": {
+                    "points": 6,
+                    "detail": {
+                        "auteurs": 0,
+                        "references": 0,
+                        "resume": 6
+                    }
+                },
+                "but": {
+                    "points": 20,
+                    "detail": {
+                        "finalite": "information",
+                        "points": 20
+                    }
+                }
+            }
+        },
+        {
+            "titre": "This Robot Will Draw Your Blood Now",
+            "url": "https://spectrum.ieee.org/blood-draw-robot-vitestro-aletta",
+            "source": "IEEE Spectrum : Robotics",
+            "source_id": "ieee_spectrum_robotics",
+            "date": "2026-09-07 13:00:01+00:00",
+            "resume": "You sit down and put your arm in the cradle. You press a button. The machine takes it from there. A near-infrared light sweeps your inner elbow, hunting for a vein. A puff of alcohol hits your skin. An ultrasound probe glides across your arm, mapping how deep the vessel runs and which way it bends. Doppler captures the direction of blood flow to rule out the artery. The cuff tightens around your upper arm. The needle comes down and pierces the skin. Your blood flows into the collection tubes, each one tipped end over end nine times—no more, no less. The needle withdraws. You get a bandage. No human ever touched you. This is what it’s like to have blood taken by Aletta , the first autonomous blood-draw device authorized for use in the United States. Developed by the Dutch medical robotics firm Vitestro , the system combines imaging technologies with advanced robotics and AI to do by algorithm what a human phlebotomist—a trained health care professional who finds veins and draws blood by hand—does by feel. The U.S. Food and Drug Administration gave Aletta the go-ahead on 19 August for use on adults in nonhospitalized settings. The decision follows the lead of European regulators, who authorized the device two years earlier . “You have to tip your cap to them,” says Max Balter , a surgical-robotics specialist at Medtronic who worked on autonomous blood-draw systems during grad school in the mid-2010s. “The engineering that they have is incredible…and with their FDA clearance, it moves the whole industry forward.” Aletta Boosts Lab Capacity Amid Shortages In a clinical trial involving more than 1,600 people in the Netherlands, Aletta successfully drew blood on the first attempt in 94.5 percent of cases , even among those with hard-to-access veins, people with obesity, and the elderly. When Aletta failed to identify a suitable vein, the patient was referred for conventional phlebotomy. “It’s exceptional performance,” says Joe El-Khoury , a clinical chemist at Yale who was not involved in the Dutch trial. “It’s definitely as good if not better” than a typical professional phlebotomist. Complications were minimal, with multiple built-in safeguards to detect problems, such as sensors that track arm movement and needle position, and to halt the process should something go awry. And for those whose veins proved too challenging, a phlebotomist remains on hand to take over when needed. Notably, because a single phlebotomist can supervise up to three Aletta machines, the system should go a long way toward “helping clinical labs address the critical operational challenges related to the staffing shortages of phlebotomists,” says Luuk Giesen , chief medical officer of Vitestro. That’s no small challenge in a profession with a median annual turnover rate of nearly 25 percent and a vacancy rate of close to 10 percent , according to surveys of medical laboratories that draw mostly from U.S. institutions. The resulting staffing shortages can limit labs’ capacity to meet demand for routine diagnostic testing of blood counts, cholesterol, metabolic markers, and more. Aletta could address that bottleneck. Addressing Skin Tone Bias in Blood Draw AI The promise of greater capacity, however, comes with a caveat: Aletta still fails in roughly one case out of 20. Who are those people? Some may simply have elusive or unusually deep veins. But a more significant obstacle could be skin pigmentation. In particular, the melanin in darker skin can interfere with the near-infrared light Aletta uses to first map the veins near the skin’s surface and identify promising puncture sites. The technique relies on hemoglobin absorbing the light differently from surrounding tissue, and darker skin tones can absorb more of that light before it reaches the camera, thereby reducing the contrast. Some experts have raised concerns that Aletta’s infrared sensors will perform poorly for people with darker skin tones, but Vitestro says that its machine also includes an ultrasound sensor, in part to mitigate that risk. Vitestro Giesen recognizes that the issue could affect first-pass imaging, but notes that the main determinant of vein selection and needle placement is the ultrasound system, which relies on sound rather than light and should not be affected by skin pigmentation in the same way. “Ultrasound is skin-tone agnostic,” he says, adding that Vitestro has unpublished data showing no effect of skin tone on the system’s performance. The company thus claims on its website that the “technology works well for all skin tones,” an assertion echoed in the FDA press release announcing the authorization of Vitestro’s device. But given the history of racial disparities in medical devices—particularly optical technologies such as pulse oximeters, which can be less accurate in people with darker skin and went largely unrecognized as a problem for decades—such claims warrant evidence, says El-Khoury, who has written about the issue . Brooke Katzman , a clinical chemist at the Mayo Clinic who is collaborating with Vitestro, also wants more evidence that samples collected by the robot are as suitable for testing as those drawn by hand. The Dutch trial reported little damage to red blood cells, but other measures of sample quality, including clotted tubes, insufficient blood, and proper tube filling, still need to be assessed, as do the results of routine laboratory tests themselves. Katzman plans to launch a U.S.-based trial next year to collect just that sort of data. “We’re going to do our due diligence,” she says. “Like any instrument we would bring into the lab, we’re going to put it through its paces before using it clinically.” The Future of Automated Blood Testing Aletta takes its name from the 19th-century physician Aletta Jacobs , the first female doctor in the Netherlands and founder of what is widely considered the world’s first birth-control clinic. That nod to history is fitting for a technology that builds on decades of research in robotic phlebotomy by groups in Europe , the United States , and China , and MagicNurse . Yet few pushed the concept as far as biomedical engineer Martin Yarmush of Rutgers University in New Jersey, in whose lab Medtronic’s Balter completed his Ph.D. In one version of their platform, the Rutgers team even coupled their robot to a benchtop blood analyzer , allowing it to draw samples and then measure levels of infection-fighting immune cells and oxygen-carrying red blood cells—all within minutes. That all-in system never made it out of laboratory testing. And VascuLogic, the company spun out to commercialize the platform, is long defunct—though others, including ROPHAI , BHealthCare , and MagicNurse , continue to work in the space. But the Rutgers proof-of-concept demonstration points toward the tantalizing possibility of fully automated blood testing at the point of care, with robots handling everything from the needle stick to the analysis. It is, in some ways, the promise that Theranos made—but built on conventional, validated laboratory technology rather than the dubious science and deception that brought that particular company down. “I have no doubt that is the future,” says Gregory Retzinger , a clinical pathologist at the Northwestern University Feinberg School of Medicine, in Chicago, who collaborates with Vitestro and has tried the Aletta device himself. (“It was painless, it was fast,” he says.) For now, Giesen says Vitestro is keeping its ambitions—and its machine—focused on the blood-collection process itself, though he believes Aletta could ultimately do far more. The company plans to launch Aletta in Europe next year, with the U.S. market to follow.",
+            "auteur": "Elie Dolgin",
+            "auteurs": [
+                "Elie Dolgin"
+            ],
+            "contact": null,
+            "nb_liens_externes": 30,
+            "lien_ok": true,
+            "similarite": 0.059844492728030885,
+            "score_pertinence": 9,
+            "detail_pertinence": {
+                "specifiques_titre": [],
+                "specifiques_resume": [],
+                "mots_robotique": [
+                    "robot"
+                ],
+                "mots_sante": [
+                    "blood"
+                ],
+                "paires_titre": 1,
+                "paires_resume": 0,
+                "total_pondere": 2,
+                "points_mots_cles": 8,
+                "similarite": 0.06,
+                "points_similarite": 1
+            },
+            "score": 77,
+            "detail_score": {
+                "actualite": {
+                    "points": 16,
+                    "detail": {
+                        "date": 8,
+                        "recence": 2,
+                        "lien": 6
+                    }
+                },
+                "pertinence": {
+                    "points": 9,
+                    "detail": {
+                        "specifiques_titre": [],
+                        "specifiques_resume": [],
+                        "mots_robotique": [
+                            "robot"
+                        ],
+                        "mots_sante": [
+                            "blood"
+                        ],
+                        "paires_titre": 1,
+                        "paires_resume": 0,
+                        "total_pondere": 2,
+                        "points_mots_cles": 8,
+                        "similarite": 0.06,
+                        "points_similarite": 1
+                    }
+                },
+                "autorite": {
+                    "points": 18,
+                    "detail": {
+                        "auteur": 10,
+                        "type": 3,
+                        "institution": 5
+                    }
+                },
+                "precision": {
+                    "points": 14,
+                    "detail": {
+                        "auteurs": 0,
+                        "references": 8,
+                        "resume": 6
+                    }
+                },
+                "but": {
+                    "points": 20,
+                    "detail": {
+                        "finalite": "information",
+                        "points": 20
+                    }
+                }
+            }
+        },
+        {
+            "titre": "Stryker Launches Mako 4 SmartRobotics™ System for Joint Replacement Surgery in India",
+            "url": "https://www.surgicalroboticstechnology.com/news/stryker-launches-mako-4-smartrobotics-system-for-joint-replacement-surgery-in-india/",
+            "source": "Surgical Robotics Technology",
+            "source_id": "surgical_robotics_technology",
+            "date": "2026-10-05 07:36:56+00:00",
+            "resume": "Stryker, a global leader in medical technologies, announced the launch of Mako 4 SmartRobotics™ (Mako 4), the fourth generation of Mako, bringing its latest robotic-arm assisted technology to India. Designed to support a more integrated clinical and operational experience, Mako 4 combines patient-specific planning, robotic technology and haptic guidance in a single system across three […]",
+            "auteur": null,
+            "auteurs": [
+                "Surgical Robotics Technology"
+            ],
+            "contact": null,
+            "nb_liens_externes": 0,
+            "lien_ok": null,
+            "similarite": 0.23381030199860645,
+            "score_pertinence": 11,
+            "detail_pertinence": {
+                "specifiques_titre": [],
+                "specifiques_resume": [],
+                "mots_robotique": [
+                    "robot"
+                ],
+                "mots_sante": [
+                    "medic",
+                    "surgery",
+                    "patient",
+                    "clinic"
+                ],
+                "paires_titre": 0,
+                "paires_resume": 1,
+                "total_pondere": 1,
+                "points_mots_cles": 5,
+                "similarite": 0.234,
+                "points_similarite": 6
+            },
+            "score": 52,
+            "detail_score": {
+                "actualite": {
+                    "points": 12,
+                    "detail": {
+                        "date": 8,
+                        "recence": 4,
+                        "lien": 0
+                    }
+                },
+                "pertinence": {
+                    "points": 11,
+                    "detail": {
+                        "specifiques_titre": [],
+                        "specifiques_resume": [],
+                        "mots_robotique": [
+                            "robot"
+                        ],
+                        "mots_sante": [
+                            "medic",
+                            "surgery",
+                            "patient",
+                            "clinic"
+                        ],
+                        "paires_titre": 0,
+                        "paires_resume": 1,
+                        "total_pondere": 1,
+                        "points_mots_cles": 5,
+                        "similarite": 0.234,
+                        "points_similarite": 6
+                    }
+                },
+                "autorite": {
+                    "points": 3,
+                    "detail": {
+                        "auteur": 0,
+                        "type": 3,
+                        "institution": 0
+                    }
+                },
+                "precision": {
+                    "points": 6,
+                    "detail": {
+                        "auteurs": 0,
+                        "references": 0,
+                        "resume": 6
+                    }
+                },
+                "but": {
+                    "points": 20,
+                    "detail": {
+                        "finalite": "information",
+                        "points": 20
+                    }
+                }
+            }
+        },
+        {
+            "titre": "A Day in the Life of a Roboticist: Charlie Kemp",
+            "url": "https://robotsguide.com/learn/a-day-in-the-life-of-a-roboticist-charlie-kemp",
+            "source": "IEEE Spectrum : Robotics",
+            "source_id": "ieee_spectrum_robotics",
+            "date": "2026-09-28 21:48:56+00:00",
+            "resume": "Building useful robots starts with understanding the people who use them. For Charlie Kemp, cofounder and chief technology officer of Hello Robot, that means developing assistive robots that can help people with everyday tasks and support greater independence. In this Robots Guide profile, Kemp shares his path from studying artificial intelligence at MIT to building Stretch, explains how working with people with disabilities has shaped his approach, and offers advice for aspiring roboticists. Read the full profile on IEEE’s Robots Guide.",
+            "auteur": "IEEE Spectrum",
+            "auteurs": [
+                "IEEE Spectrum"
+            ],
+            "contact": null,
+            "nb_liens_externes": 0,
+            "lien_ok": true,
+            "similarite": 0.21950082060826664,
+            "score_pertinence": 10,
+            "detail_pertinence": {
+                "specifiques_titre": [],
+                "specifiques_resume": [
+                    "assistive robot"
+                ],
+                "mots_robotique": [
+                    "robot"
+                ],
+                "mots_sante": [],
+                "paires_titre": 0,
+                "paires_resume": 0,
+                "total_pondere": 1,
+                "points_mots_cles": 5,
+                "similarite": 0.22,
+                "points_similarite": 5
+            },
+            "score": 62,
+            "detail_score": {
+                "actualite": {
+                    "points": 18,
+                    "detail": {
+                        "date": 8,
+                        "recence": 4,
+                        "lien": 6
+                    }
+                },
+                "pertinence": {
+                    "points": 10,
+                    "detail": {
+                        "specifiques_titre": [],
+                        "specifiques_resume": [
+                            "assistive robot"
+                        ],
+                        "mots_robotique": [
+                            "robot"
+                        ],
+                        "mots_sante": [],
+                        "paires_titre": 0,
+                        "paires_resume": 0,
+                        "total_pondere": 1,
+                        "points_mots_cles": 5,
+                        "similarite": 0.22,
+                        "points_similarite": 5
+                    }
+                },
+                "autorite": {
+                    "points": 8,
+                    "detail": {
+                        "auteur": 0,
+                        "type": 3,
+                        "institution": 5
+                    }
+                },
+                "precision": {
+                    "points": 6,
+                    "detail": {
+                        "auteurs": 0,
+                        "references": 0,
+                        "resume": 6
+                    }
+                },
+                "but": {
+                    "points": 20,
+                    "detail": {
+                        "finalite": "information",
+                        "points": 20
+                    }
+                }
+            }
+        },
+        {
+            "titre": "Could robots help tackle loneliness? BBC’s Ann Droid raises questions about the future of care",
+            "url": "https://robohub.org/could-robots-help-tackle-loneliness-bbcs-ann-droid-raises-questions-about-the-future-of-care/",
+            "source": "Robohub",
+            "source_id": "robohub",
+            "date": "2026-09-07 09:33:36+00:00",
+            "resume": "By Maria Jose Galvez Trigo, Cardiff University and Paul Willis, Cardiff University New BBC sitcom Ann Droid imagines a near future in which robots provide care and companionship to older people at home. The series centres on Sue, a recent widow played by Sue Johnston, her hapless son Michael and Linda, an assistive care robot […]",
+            "auteur": "The Conversation",
+            "auteurs": [
+                "The Conversation"
+            ],
+            "contact": null,
+            "nb_liens_externes": 23,
+            "lien_ok": true,
+            "similarite": 0.1535105662393334,
+            "score_pertinence": 9,
+            "detail_pertinence": {
+                "specifiques_titre": [],
+                "specifiques_resume": [
+                    "care robot"
+                ],
+                "mots_robotique": [
+                    "robot"
+                ],
+                "mots_sante": [],
+                "paires_titre": 0,
+                "paires_resume": 0,
+                "total_pondere": 1,
+                "points_mots_cles": 5,
+                "similarite": 0.154,
+                "points_similarite": 4
+            },
+            "score": 65,
+            "detail_score": {
+                "actualite": {
+                    "points": 16,
+                    "detail": {
+                        "date": 8,
+                        "recence": 2,
+                        "lien": 6
+                    }
+                },
+                "pertinence": {
+                    "points": 9,
+                    "detail": {
+                        "specifiques_titre": [],
+                        "specifiques_resume": [
+                            "care robot"
+                        ],
+                        "mots_robotique": [
+                            "robot"
+                        ],
+                        "mots_sante": [],
+                        "paires_titre": 0,
+                        "paires_resume": 0,
+                        "total_pondere": 1,
+                        "points_mots_cles": 5,
+                        "similarite": 0.154,
+                        "points_similarite": 4
+                    }
+                },
+                "autorite": {
+                    "points": 12,
+                    "detail": {
+                        "auteur": 10,
+                        "type": 2,
+                        "institution": 0
+                    }
+                },
+                "precision": {
+                    "points": 14,
+                    "detail": {
+                        "auteurs": 0,
+                        "references": 8,
+                        "resume": 6
+                    }
+                },
+                "but": {
+                    "points": 14,
+                    "detail": {
+                        "finalite": "expertise",
+                        "points": 14
+                    }
+                }
+            }
+        },
+        {
+            "titre": "Stryker and CMR Surgical Announce Strategic Alliance",
+            "url": "https://www.surgicalroboticstechnology.com/news/stryker-and-cmr-surgical-announce-strategic-alliance/",
+            "source": "Surgical Robotics Technology",
+            "source_id": "surgical_robotics_technology",
+            "date": "2026-10-12 12:25:22+00:00",
+            "resume": "Stryker and CMR Surgical has announced a strategic equity investment of approximately $400 million (£300 million) by Stryker with an exclusive option for Stryker to acquire the remaining equity of CMR Surgical, and an exclusive U.S. commercial agency agreement for the Versius portfolio. The agreement brings together CMR Surgical’s globally established soft-tissue robotics portfolio, clinical […]",
+            "auteur": null,
+            "auteurs": [
+                "Surgical Robotics Technology"
+            ],
+            "contact": null,
+            "nb_liens_externes": 0,
+            "lien_ok": null,
+            "similarite": 0.10723008127936168,
+            "score_pertinence": 8,
+            "detail_pertinence": {
+                "specifiques_titre": [],
+                "specifiques_resume": [],
+                "mots_robotique": [
+                    "robot"
+                ],
+                "mots_sante": [
+                    "surgical",
+                    "clinic"
+                ],
+                "paires_titre": 0,
+                "paires_resume": 1,
+                "total_pondere": 1,
+                "points_mots_cles": 5,
+                "similarite": 0.107,
+                "points_similarite": 3
+            },
+            "score": 51,
+            "detail_score": {
+                "actualite": {
+                    "points": 14,
+                    "detail": {
+                        "date": 8,
+                        "recence": 6,
+                        "lien": 0
+                    }
+                },
+                "pertinence": {
+                    "points": 8,
+                    "detail": {
+                        "specifiques_titre": [],
+                        "specifiques_resume": [],
+                        "mots_robotique": [
+                            "robot"
+                        ],
+                        "mots_sante": [
+                            "surgical",
+                            "clinic"
+                        ],
+                        "paires_titre": 0,
+                        "paires_resume": 1,
+                        "total_pondere": 1,
+                        "points_mots_cles": 5,
+                        "similarite": 0.107,
+                        "points_similarite": 3
+                    }
+                },
+                "autorite": {
+                    "points": 3,
+                    "detail": {
+                        "auteur": 0,
+                        "type": 3,
+                        "institution": 0
+                    }
+                },
+                "precision": {
+                    "points": 6,
+                    "detail": {
+                        "auteurs": 0,
+                        "references": 0,
+                        "resume": 6
+                    }
+                },
+                "but": {
+                    "points": 20,
+                    "detail": {
+                        "finalite": "information",
+                        "points": 20
+                    }
+                }
+            }
+        },
+        {
+            "titre": "Petal Surgical CEO Prash Chopra offers advice for device developers",
+            "url": "https://www.medicaldesignandoutsourcing.com/petal-surgical-prash-chopra-advice-device-developers/",
+            "source": "Medical Design & Outsourcing",
+            "source_id": "medicaldesignandoutsourcing",
+            "date": "2026-09-09 13:00:20+00:00",
+            "resume": "Incisionless surgery is “around the corner,” Petal Surgical co-founder and CEO Prash Chopra said as he offered a first glimpse of his startup’s system ahead of a first-in-human procedure expected soon. The company’s technology combines noninvasive histotripsy ablation, robotics and artificial intelligence for what Chopra describes as “predictable, repeatable, millimeter-scale complete destruction of tissue” via…",
+            "auteur": "Jim Hammerand",
+            "auteurs": [
+                "Jim Hammerand"
+            ],
+            "contact": null,
+            "nb_liens_externes": 0,
+            "lien_ok": null,
+            "similarite": 0.11854102411189679,
+            "score_pertinence": 8,
+            "detail_pertinence": {
+                "specifiques_titre": [],
+                "specifiques_resume": [],
+                "mots_robotique": [
+                    "robot"
+                ],
+                "mots_sante": [
+                    "surgery",
+                    "surgical"
+                ],
+                "paires_titre": 0,
+                "paires_resume": 1,
+                "total_pondere": 1,
+                "points_mots_cles": 5,
+                "similarite": 0.119,
+                "points_similarite": 3
+            },
+            "score": 57,
+            "detail_score": {
+                "actualite": {
+                    "points": 10,
+                    "detail": {
+                        "date": 8,
+                        "recence": 2,
+                        "lien": 0
+                    }
+                },
+                "pertinence": {
+                    "points": 8,
+                    "detail": {
+                        "specifiques_titre": [],
+                        "specifiques_resume": [],
+                        "mots_robotique": [
+                            "robot"
+                        ],
+                        "mots_sante": [
+                            "surgery",
+                            "surgical"
+                        ],
+                        "paires_titre": 0,
+                        "paires_resume": 1,
+                        "total_pondere": 1,
+                        "points_mots_cles": 5,
+                        "similarite": 0.119,
+                        "points_similarite": 3
+                    }
+                },
+                "autorite": {
+                    "points": 13,
+                    "detail": {
+                        "auteur": 10,
+                        "type": 3,
+                        "institution": 0
+                    }
+                },
+                "precision": {
+                    "points": 6,
+                    "detail": {
+                        "auteurs": 0,
+                        "references": 0,
+                        "resume": 6
+                    }
+                },
+                "but": {
+                    "points": 20,
+                    "detail": {
+                        "finalite": "information",
+                        "points": 20
+                    }
+                }
+            }
+        },
+        {
+            "titre": "Capstan Medical CEO Maggie Nixon’s career advice, travel tips and how she starts her day",
+            "url": "https://www.medicaldesignandoutsourcing.com/capstan-maggie-nixon-career-advice-travel-tips-day-in-the-life/",
+            "source": "Medical Design & Outsourcing",
+            "source_id": "medicaldesignandoutsourcing",
+            "date": "2026-09-04 19:15:40+00:00",
+            "resume": "Engineer-turned-executive Maggie Nixon is leading one of the most exciting startups in medtech. She’s the CEO of Intuitive-backed heart valve implant and robotics developer Capstan Medical and has spoken often with Medical Design & Outsourcing to offer updates on the technology and advice for other device developers. For the first interview in our new MDO Medtech Career…",
+            "auteur": "Jim Hammerand",
+            "auteurs": [
+                "Jim Hammerand"
+            ],
+            "contact": null,
+            "nb_liens_externes": 0,
+            "lien_ok": null,
+            "similarite": 0.11779830398248896,
+            "score_pertinence": 8,
+            "detail_pertinence": {
+                "specifiques_titre": [],
+                "specifiques_resume": [],
+                "mots_robotique": [
+                    "robot"
+                ],
+                "mots_sante": [
+                    "medic",
+                    "implant"
+                ],
+                "paires_titre": 0,
+                "paires_resume": 1,
+                "total_pondere": 1,
+                "points_mots_cles": 5,
+                "similarite": 0.118,
+                "points_similarite": 3
+            },
+            "score": 57,
+            "detail_score": {
+                "actualite": {
+                    "points": 10,
+                    "detail": {
+                        "date": 8,
+                        "recence": 2,
+                        "lien": 0
+                    }
+                },
+                "pertinence": {
+                    "points": 8,
+                    "detail": {
+                        "specifiques_titre": [],
+                        "specifiques_resume": [],
+                        "mots_robotique": [
+                            "robot"
+                        ],
+                        "mots_sante": [
+                            "medic",
+                            "implant"
+                        ],
+                        "paires_titre": 0,
+                        "paires_resume": 1,
+                        "total_pondere": 1,
+                        "points_mots_cles": 5,
+                        "similarite": 0.118,
+                        "points_similarite": 3
+                    }
+                },
+                "autorite": {
+                    "points": 13,
+                    "detail": {
+                        "auteur": 10,
+                        "type": 3,
+                        "institution": 0
+                    }
+                },
+                "precision": {
+                    "points": 6,
+                    "detail": {
+                        "auteurs": 0,
+                        "references": 0,
+                        "resume": 6
+                    }
+                },
+                "but": {
+                    "points": 20,
+                    "detail": {
+                        "finalite": "information",
+                        "points": 20
+                    }
+                }
+            }
+        },
+        {
+            "titre": "Zimmer Biomet and THINK Surgical Extend Exclusive Distribution Agreement",
+            "url": "https://www.surgicalroboticstechnology.com/news/zimmer-biomet-and-think-surgical-extend-exclusive-distribution-agreement/",
+            "source": "Surgical Robotics Technology",
+            "source_id": "surgical_robotics_technology",
+            "date": "2026-10-13 12:42:09+00:00",
+            "resume": "Zimmer Biomet Holdings, Inc. and THINK Surgical, Inc. has announced a multi-year extension of its Limited Exclusive Distribution and Supply Agreement following a successful partnership during the initial term of the agreement. Under the extension, Zimmer Biomet will continue to distribute an exclusive version of THINK’s wireless, handheld TMINI Miniature Robotic System over a multi-year […]",
+            "auteur": null,
+            "auteurs": [
+                "Surgical Robotics Technology"
+            ],
+            "contact": null,
+            "nb_liens_externes": 0,
+            "lien_ok": null,
+            "similarite": 0.08659584759788555,
+            "score_pertinence": 7,
+            "detail_pertinence": {
+                "specifiques_titre": [],
+                "specifiques_resume": [],
+                "mots_robotique": [
+                    "robot"
+                ],
+                "mots_sante": [
+                    "surgical"
+                ],
+                "paires_titre": 0,
+                "paires_resume": 1,
+                "total_pondere": 1,
+                "points_mots_cles": 5,
+                "similarite": 0.087,
+                "points_similarite": 2
+            },
+            "score": 50,
+            "detail_score": {
+                "actualite": {
+                    "points": 14,
+                    "detail": {
+                        "date": 8,
+                        "recence": 6,
+                        "lien": 0
+                    }
+                },
+                "pertinence": {
+                    "points": 7,
+                    "detail": {
+                        "specifiques_titre": [],
+                        "specifiques_resume": [],
+                        "mots_robotique": [
+                            "robot"
+                        ],
+                        "mots_sante": [
+                            "surgical"
+                        ],
+                        "paires_titre": 0,
+                        "paires_resume": 1,
+                        "total_pondere": 1,
+                        "points_mots_cles": 5,
+                        "similarite": 0.087,
+                        "points_similarite": 2
+                    }
+                },
+                "autorite": {
+                    "points": 3,
+                    "detail": {
+                        "auteur": 0,
+                        "type": 3,
+                        "institution": 0
+                    }
+                },
+                "precision": {
+                    "points": 6,
+                    "detail": {
+                        "auteurs": 0,
+                        "references": 0,
+                        "resume": 6
+                    }
+                },
+                "but": {
+                    "points": 20,
+                    "detail": {
+                        "finalite": "information",
+                        "points": 20
+                    }
+                }
+            }
+        }
+    ]
+}
