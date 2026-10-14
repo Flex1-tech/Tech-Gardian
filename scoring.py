@@ -39,6 +39,7 @@ def score_actualite(article):
             detail["recence"]= 4
         else :
             detail["recence"]= 2
+    
         
     #liens hypertextes 
     
@@ -46,6 +47,7 @@ def score_actualite(article):
         detail["lien"] =points_actu["lien"]
     elif article.get("lien_ok") is None:
         detail["lien"] =points_actu["lien"] // 2
+    return sum(detail.values()), detail
              
     
     #PERTINENCE
@@ -53,7 +55,7 @@ RESUME_MAX_CARS = 400
 POIDS_TITRE = 2           # un mot-clé trouvé dans le titre compte double
 POIDS_RESUME = 1          # un mot-clé trouvé seulement dans le résumé
 MAX_PONDERE = 6           # MAX 
-POINTS_MOTS_CLES = {0: 0, 1: 5, 2: 8, 3: 11, 4: 14}   # total pondéré plafonné 14
+POINTS_MOTS_CLES = {0: 0, 1: 5, 2: 8, 3: 11, 4: 14, 5: 14, 6: 14}   # total pondéré plafonné 14
 POINTS_SIMILARITE = 6     # points maximum pour la similarité TF-IDF
 SIMILARITE_MAX = 0.25     # similarité qui donne le maximum de points (à calibrer)
 
