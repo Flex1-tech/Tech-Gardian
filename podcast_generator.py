@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any, Mapping
 
 from google.genai import types
@@ -120,3 +121,12 @@ Catalogue de sources autorisées :
     episode.duree_estimee_minutes = round(mots / debit_mots_par_minute, 2)
     episode.debit_mots_par_minute = debit_mots_par_minute
     return episode
+
+
+def generer_audio_podcast(
+    episode: EpisodePodcast,
+    fichier_sortie: Path | str = Path("output/podcast.mp3"),
+) -> Path:
+    """Génère l'audio du podcast via le moteur Kokoro-82M."""
+    from kokoro_tts import generer_audio_podcast as _kokoro_generer
+    return _kokoro_generer(episode, Path(fichier_sortie))

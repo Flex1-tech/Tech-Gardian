@@ -15,11 +15,18 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 
+# Modèles Kokoro volumineux
+models/
+*.onnx
+*.bin
+
 # Rapports et exports régénérables
-output/*
-!output/.gitkeep
+output/
+resultats_veille.json
 *.pdf
 *.md.bak
+*.mp3
+*.wav
 rss_articles.csv
 rss_common_article_fields.csv
 rss_feeds_report.csv

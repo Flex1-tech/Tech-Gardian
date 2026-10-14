@@ -87,8 +87,8 @@ def preparer_article(article, index, contenus_complets=None):
     if contenus_complets:
         texte_integral = contenus_complets.get(url, "")
 
-    resume_rss = str(article.get("summary") or "").strip()
-    titre = str(article.get("title") or "").strip()
+    resume_rss = str(article.get("resume") or article.get("summary") or "").strip()
+    titre = str(article.get("titre") or article.get("title") or "").strip()
 
     # Priorité au texte intégral seulement s'il a été extrait
     # et contient réellement plus d'informations.

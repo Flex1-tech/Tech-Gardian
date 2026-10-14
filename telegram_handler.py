@@ -1,70 +1,91 @@
-"""Handler Telegram pour Tech-Gardian.
+"""Handler Telegram pour Tech-Gardian : messages, commandes et exécution locale."""
 
-Utilise des mocks pour les tests ; ne nécessite pas de token réel pour
-l'exécution unitaire. En production, les secrets Telegram fournis via
-Cloudflare Worker ou GitHub Actions combleront les champs manquants."""
 from __future__ import annotations
 
+import html
 import json
 import logging
-from typing import Dict, Optional, Any
-
 from pathlib import Path
+from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
 # Chemin des artefacts générés
 OUTPUT_DIR = Path("output")
 
-# Commandes disponibles (pour l'aide)
+# Source de vérité unique des commandes (utilisée par Python, worker.js et test_consistency.py)
 COMMANDES = {
-    "/start": "Accueil et présentation du bot",
+    "/start": "Accueil et présentation de Tech-Gardian",
     "/help": "Afficher les commandes disponibles",
-    "/themes": "Afficher les thèmes configurés",
+    "/themes": "Thème surveillé : robotique appliquée à la santé",
     "/veille": "Générer et envoyer le rapport de veille (PDF + Markdown)",
     "/podcast": "Générer le podcast (script + audio) et envoyer les fichiers",
-    "/planifier": "Configurer la fréquence des rapports (instructions admin)",
+    "/planifier": "Calendrier automatique : lundi et jeudi à 08h00 (Bénin)",
+    "/abonner": "Recevoir automatiquement les rapports du lundi et jeudi",
+    "/desabonner": "Se désabonner des envois automatiques",
 }
 
 
+def echapper_html(texte: str) -> str:
+    """Échappe les caractères réservés HTML pour l'API Telegram."""
+    return html.escape(str(texte or ""))
+
+
 def get_welcome_message() -> str:
-    """Retourne le message d'accueil /start."""
+    """Retourne le message d'accueil /start au format HTML."""
     return (
-        "Bienvenue sur Tech-Gardian 👨‍💻\n\n"
-        "Je suis votre assistant de veille technologique.\n"
-        "Je collecte les actualités des flux RSS, les normalise, les note "
-        "et peux générer des rapports PDF/Markdown et des podcasts.\n\n"
-        "Utilisez /help pour voir les commandes disponibles."
+        "<b>Bienvenue sur Tech-Gardian</b> 🤖🏥\n\n"
+        "Assistant de veille technologique spécialisé dans la <b>robotique appliquée à la santé</b>.\n\n"
+        "Je surveille les avancées en chirurgie robotique, rééducation, prothèses intelligentes "
+        "et robots de soins, puis je génère des synthèses PDF/Markdown et des podcasts à deux voix.\n\n"
+        "Tapez /help pour afficher les commandes disponibles."
     )
 
 
 def get_help_message() -> str:
-    """Retourne le message d'aide /help."""
-    lignes = ["Commandes disponibles :"]
+    """Retourne le message d'aide /help au format HTML."""
+    lignes = ["<b>Commandes disponibles sur Tech-Gardian :</b>\n"]
     for cmd, desc in COMMANDES.items():
-        lignes.append(f"**{cmd}** : {desc}")
-    lignes.append("")
-    lignes.append("Les rapports et podcasts générés sont placés dans le dossier `output/`.")
+        lignes.append(f"<code>{echapper_html(cmd)}</code> : {echapper_html(desc)}")
+
+    lignes.append("\n<b>Paramètres optionnels :</b>")
+    lignes.append("• <code>/veille [1-30]</code> : Nombre d'articles retenus (ex: <code>/veille 10</code>)")
+    lignes.append("• <code>/podcast [3-20]</code> : Durée cible en minutes (ex: <code>/podcast 8</code>)")
+    lignes.append("\n<i>Note relative à la vie privée : aucun profil personnel n'est collecté. Seul le chat_id est conservé pour les abonnements.</i>")
     return "\n".join(lignes)
 
 
 def get_themes_message(config_path: str = "config.json") -> str:
-    """Retourne la liste des thèmes configurés."""
+    """Retourne la présentation détaillée du thème surveillé au format HTML."""
     try:
         with open(config_path, encoding="utf-8") as f:
             config = json.load(f)
-        themes = list(config.get("themes", {}).keys())
-        sites_par_theme = {}
-        for s in config.get("sites", []):
-            th = s.get("theme", "inconnu")
-            sites_par_theme.setdefault(th, []).append(s.get("nom", "inconnu"))
-        msg = [f"**Thèmes configurés** : {', '.join(themes)}"]
-        for th, sites in sites_par_theme.items():
-            msg.append(f"- **{th}** : {', '.join(sites[:3])}{'...' if len(sites) > 3 else ''}")
-        return "\n".join(msg)
+        theme_sante = config.get("themes", {}).get("robotique_sante", {})
+        nom = theme_sante.get("nom", "Robotique appliquée à la santé")
+        desc = theme_sante.get("description", "")
+        sites = [s.get("nom") for s in config.get("sites", []) if s.get("nom")]
+
+        lignes = [
+            f"🎯 <b>Thème principal :</b> {echapper_html(nom)}",
+            f"<i>{echapper_html(desc)}</i>\n",
+            f"<b>Sources surveillées ({len(sites)}) :</b>",
+            f"{echapper_html(', '.join(sites[:8]))}...",
+        ]
+        return "\n".join(lignes)
     except Exception as e:
-        logger.warning(f"Impossible de charger la config : {e}")
-        return "Impossible de charger les thèmes configurés."
+        logger.warning(f"Impossible de charger les thèmes : {e}")
+        return "🎯 <b>Thème :</b> Robotique appliquée à la santé (chirurgie assistée, rééducation, cobots médicaux)."
+
+
+def get_planifier_message() -> str:
+    """Retourne le message informatif /planifier."""
+    return (
+        "📅 <b>Planification automatique :</b>\n\n"
+        "Le rapport complet et le podcast sur la <b>robotique appliquée à la santé</b> sont générés "
+        "chaque <b>lundi et jeudi à 08h00 (heure du Bénin, 07:00 UTC)</b>.\n\n"
+        "Abonnez-vous avec <code>/abonner</code> pour les recevoir automatiquement dès leur parution. "
+        "Vous pouvez aussi lancer <code>/veille</code> ou <code>/podcast</code> à tout moment."
+    )
 
 
 def _chemin_artefact(nom: str) -> Optional[Path]:
@@ -84,12 +105,14 @@ def get_md_artefact() -> Optional[Path]:
 
 
 def get_podcast_script_artefact() -> Optional[Path]:
-    """Retourne le script du podcast s'il existe (recherche par extension)."""
-    # On cherche un fichier texte ou markdown récent dans output/
+    """Retourne le script du podcast s'il existe."""
+    p = OUTPUT_DIR / "podcast_script.json"
+    if p.exists():
+        return p
     if OUTPUT_DIR.exists():
-        for p in OUTPUT_DIR.iterdir():
-            if p.suffix in (".md", ".txt", ".json") and "podcast" in p.name.lower():
-                return p
+        for item in OUTPUT_DIR.iterdir():
+            if item.suffix in (".json", ".md", ".txt") and "podcast" in item.name.lower():
+                return item
     return None
 
 
@@ -102,144 +125,89 @@ def get_podcast_audio_artefact() -> Optional[Path]:
     return None
 
 
-def executer_veille(config_path: str = "config.json") -> Dict[str, Any]:
-    """Exécute la génération d'un rapport de veille complet.
+def executer_veille(config_path: str = "config.json", limite: int = 15) -> Dict[str, Any]:
+    """Exécute la génération d'un rapport de veille complet."""
+    from pipeline import run_pipeline
 
-    Returns:
-        dict avec le statut, les messages et les chemins des artefacts.
-    """
-    from pipeline import charger_config, run_pipeline
-
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     result = {"succes": False, "messages": [], "artefacts": {}}
 
     try:
-        config = charger_config(config_path)
-        pipeline_result = run_pipeline(limite=15, theme="robotique_sante")
+        pipeline_result = run_pipeline(limite=limite, theme="robotique_sante")
 
-        if pipeline_result["success"] and pipeline_result["pdf_path"]:
-            # Mettre à jour les artefacts
+        if pipeline_result.get("success") and pipeline_result.get("pdf_path"):
             pdf_path = pipeline_result["pdf_path"]
             md_path = pipeline_result["md_path"]
+            nb_arts = pipeline_result.get("articles_count", 0)
 
             result["artefacts"]["pdf"] = pdf_path
             result["artefacts"]["markdown"] = md_path
             result["succes"] = True
 
-            # Messages de progression
             result["messages"].append(
-                f"📯 Rapport de veille généré : {len(pipeline_result['articles_count'])} articles traités"
+                f"📯 Rapport de veille robotique et santé généré : <b>{nb_arts}</b> articles retenus"
             )
-            result["messages"].append(
-                f"📄 PDF créé : {Path(pdf_path).name}"
-            )
-            result["messages"].append(
-                f"🖋️ Markdown créé : {Path(md_path).name}"
-            )
+            result["messages"].append(f"📄 PDF : <code>{Path(pdf_path).name}</code>")
+            result["messages"].append(f"🖋️ Markdown : <code>{Path(md_path).name}</code>")
         else:
-            err = pipeline_result.get("errors", ["Erreur inconnue"])[0]
-            result["messages"].append(f"⚗️ Génération rapport limitée : {err}")
-            # En mode dégradé, quand même retourner ce qu'on a
-            if pipeline_result["articles_count"] > 0:
+            err = pipeline_result.get("errors", ["Aucun article retenu"])[0]
+            result["messages"].append(f"⚠️ Génération limitée : {echapper_html(err)}")
+            if pipeline_result.get("articles_count", 0) > 0:
                 result["succes"] = True
                 result["messages"].append(
-                    f"✅ {pipeline_result['articles_count']} articles analysés (score inclus)"
+                    f"✅ {pipeline_result['articles_count']} articles analysés"
                 )
 
     except Exception as e:
         logger.exception("Erreur executer_veille")
-        result["messages"].append(f"❌ Erreur lors de la génération du rapport : {e}")
+        result["messages"].append(f"❌ Erreur lors de la génération : {echapper_html(str(e))}")
 
     return result
 
 
-executer_podcast_script = executer_veille  # alias pour compatibilité potentielle
+def executer_podcast(
+    config_path: str = "config.json",
+    limite: int = 15,
+    duree_minutes: float = 12.0,
+) -> Dict[str, Any]:
+    """Exécute la génération complète du podcast en s'appuyant sur le pipeline réel."""
+    from pipeline import run_pipeline
 
-
-def executer_podcast(config_path: str = "config.json") -> Dict[str, Any]:
-    """Exécute la génération complète du podcast (script + préparation audio).
-
-    Returns:
-        dict avec le statut, les messages et les artefacts.
-    """
-    from pipeline import charger_config, preparer_podcast, generer_podcast_episode
-
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     result = {"succes": False, "messages": [], "artefacts": {}}
 
     try:
-        config = charger_config(config_path)
-        theme = config.get("themes", {}).get("robotique_sante", {})
+        pipeline_result = run_pipeline(
+            limite=limite,
+            theme="robotique_sante",
+            duree_podcast_minutes=duree_minutes,
+        )
 
-        # Préparer le contexte podcast
-        articles = []  # En production, on récupérerait les articles du pipeline
-        prepared = preparer_podcast(articles, theme, "veille technologique")
+        ep = pipeline_result.get("podcast_episode")
+        script_path = pipeline_result.get("podcast_script_path") or (OUTPUT_DIR / "podcast_script.json")
 
-        # Générer l'épisode podcast
-        podcast_result = generer_podcast_episode(prepared)
-        result["podcast_mode"] = podcast_result.get("mode") if podcast_result else None
-
-        if podcast_result and podcast_result.get("episode"):
-            episode = podcast_result["episode"]
+        if ep:
             result["succes"] = True
-
-            # Sauvegarder les métadonnées de l'épisode
-            script_path = OUTPUT_DIR / "podcast_script.json"
-            with open(script_path, "w", encoding="utf-8") as f:
-                # On sauvegarde le modèle mais en convertissant les Pydantic en dict
-                from editorial_contract import SourceUtilisee
-                d = {
-                    "titre_episode": episode.titre_episode,
-                    "resume_episode": episode.resume_episode,
-                    "duree_estimee_minutes": episode.duree_estimee_minutes,
-                    "debit_mots_par_minute": episode.debit_mots_par_minute,
-                    "sujets_principaux": episode.sujets_principaux,
-                    "segments": [],
-                }
-                for seg in episode.segments:
-                    seg_data = {
-                        "type_segment": seg.type_segment,
-                        "sujet": seg.sujet,
-                        "repliques": [],
-                    }
-                    for replique in seg.repliques:
-                        seg_data["repliques"].append({
-                            "speaker_id": replique.speaker_id,
-                            "speaker_name": replique.speaker_name,
-                            "texte": replique.texte,
-                            "sources_ids": replique.sources_ids,
-                        })
-                    d["segments"].append(seg_data)
-
-                with open(script_path, "w", encoding="utf-8") as f2:
-                    json.dump(d, f2, ensure_ascii=False, indent=2)
-
+            result["podcast_mode"] = pipeline_result.get("podcast_mode")
+            if Path(script_path).exists():
                 result["artefacts"]["script"] = str(script_path)
 
             result["messages"].append(
-                f"🎙️ Podcast généré : {episode.titre_episode}"
+                f"🎙️ <b>Podcast généré :</b> {echapper_html(ep.titre_episode)}"
             )
             result["messages"].append(
-                f"📂 Script sauvegardé : {script_path.name}"
+                f"⏱️ <b>Durée estimée :</b> {ep.duree_estimee_minutes} min"
             )
+            nb_repliques = sum(len(seg.repliques) for seg in ep.segments)
             result["messages"].append(
-                f"⏱️ Durée estimée : {episode.duree_estimee_minutes} min"
+                f"💬 <b>Échanges :</b> {nb_repliques} répliques (Camille & Idriss)"
             )
-            result["messages"].append(
-                f"💬 {len([r for s in episode.segments for r in s.repliques])} répliques (Camille + Idriss)"
-            )
-            # Sources
-            src_ids = [s.source_id for s in episode.sources]
-            result["messages"].append(f"📚 Sources : {', '.join(src_ids)}")
         else:
-            err = "Aucun épisode généré"
-            if podcast_result:
-                err = podcast_result.get("error", err)
-            result["messages"].append(f"⚗️ {err}")
-            # Mode dégradé : créer un épisode basique
-            result["succes"] = True
-            result["messages"].append("✅ Épisode de veille créé en mode dégradé")
+            err = pipeline_result.get("errors", ["Aucun épisode généré"])
+            result["messages"].append(f"⚠️ Génération podcast : {echapper_html(str(err))}")
 
     except Exception as e:
         logger.exception("Erreur executer_podcast")
-        result["messages"].append(f"❌ Erreur lors de la génération du podcast : {e}")
+        result["messages"].append(f"❌ Erreur podcast : {echapper_html(str(e))}")
 
     return result

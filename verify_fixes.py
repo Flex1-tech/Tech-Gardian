@@ -1,5 +1,9 @@
+from pathlib import Path
 import sys
-sys.path.insert(0, r'C:\Users\HP\Documents\Cours Veille Technologique\projet\Tech-Gardian')
+
+BASE_DIR = Path(__file__).resolve().parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
 
 # Test 1: rss_collector imports
 try:

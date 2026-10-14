@@ -1,349 +1,434 @@
-"""Pipeline central de Tech-Gardian : orchestage bout-en-bout de la veille technologique."""
+"""Pipeline central de Tech-Gardian : orchestration bout-en-bout de la veille technologique."""
 
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime, timezone
 import json
 import logging
+import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from article_contract import normaliser_articles, url_valide, normaliser_article
-from pdf_generator import generer_pdf, generer_markdown
-from resume_generator import generer_resumes
+from article_contract import normaliser_articles
+from editorial_contract import (
+    EpisodePodcast,
+    RepliquePodcast,
+    SegmentPodcast,
+    SourceUtilisee,
+    SyntheseEditoriale,
+    preparer_contexte_editorial,
+)
+from pdf_generator import generer_markdown, generer_pdf
+from processor import finaliser, traiter
+from resume_generator import generer_resumes, generer_synthese_globale
+from rss_collector import collecter, enrichir
+from scoring import normaliser_texte
 
 logger = logging.getLogger(__name__)
+
+OUTPUT_DIR = Path("output")
 
 
 def charger_config(chemin: str = "config.json") -> dict:
     """Charge et valide la configuration du projet."""
     with open(chemin, encoding="utf-8") as f:
         config = json.load(f)
-    
-    # Valider que les thèmes et sites sont présents
+
     if "themes" not in config or "sites" not in config:
         raise ValueError("Configuration invalide : thèmes ou sites manquant")
-    
+
     return config
 
 
-def collecter_et_traiter(config: dict, limite: int = 15) -> Tuple[list, dict]:
-    """Collecte les flux RSS, normalise, dé-duplique et note les articles.
-    
-    Returns:
-        (articles_trates, statuts_sources)
-    """
-    from rss_collector import collecter as collecter_rss
-    
-    sites = config.get("sites", [])
-    
-    # Import optionnel de asyncio/collecter
+async def _collecter_sites(sites: list) -> Tuple[list, dict]:
+    """Collecte asynchrone des flux RSS et enrichissement."""
+    return await collecter(sites)
+
+
+def collecter_et_traiter(
+    config: dict,
+    limite: int = 15,
+    theme_cle: str = "robotique_sante",
+    progress_callback: Optional[Callable[[str, dict], None]] = None,
+) -> Tuple[list, dict]:
+    """Collecte les flux RSS, filtre et score via processor."""
+    sites_list = config.get("sites", [])
+    theme = config.get("themes", {}).get(theme_cle, {})
+    sites_dict = {s.get("id") or s.get("source_id"): s for s in sites_list}
+
+    if progress_callback:
+        progress_callback("collecte_debut", {"nb_sources": len(sites_list)})
+
     try:
-        import asyncio
-        articles, statuts_sources = asyncio.run(_collecter_sites(sites))
+        articles_bruts, statuts = asyncio.run(_collecter_sites(sites_list))
     except Exception as e:
-        logger.warning(f"Collecte RSS partielle : {e}")
-        articles, statuts_sources = [], {}
-    
-    # Normaliser les articles (toujours fonctionnel)
-    articles = normaliser_articles(articles)
-    
-    # Dé-duplication simple (basée sur le code de processor.py mais sans pandas)
-    def _dedupliquer(articles_list):
-        """Supprime les doublons d'URL, puis de titre. Garde la version au résumé le plus long."""
-        def mieux(a, b):
-            return a if len(a.get("resume") or "") >= len(b.get("resume") or "") else b
-        
-        par_url = {}
-        for i, a in enumerate(articles_list):
-            cle = a.get("url") or f"__sans_url_{i}"
-            par_url[cle] = mieux(par_url[cle], a) if cle in par_url else a
-        
-        par_titre, sans_titre = {}, []
-        for a in par_url.values():
-            # Simplified titre nettoyage
-            cle = a.get("titre", "").strip().lower()[:50] if a.get("titre") else ""
-            if not cle:
-                sans_titre.append(a)
-            else:
-                par_titre[cle] = mieux(par_titre[cle], a) if cle in par_titre else a
-        return list(par_titre.values()) + sans_titre
-    
-    articles = _dedupliquer(articles)
-    
-    # Filtrer par thème (similaire à processor.passe_filtre mais sans dépendances lourdes)
-    theme = config.get("themes", {}).get("robotique_sante", {})
-    mots_cles_theme = theme.get("mots_cles", [])
-    mots_robotique = theme.get("mots_cles_robotique", [])
-    mots_cles_sante = theme.get("mots_cles_sante", [])
-    
-    articles_filtres = []
-    for a in articles:
-        titre_norm = normaliser_texte(a.get("titre", ""))
-        resume_norm = normaliser_texte(a.get("resume", ""))
-        complet = titre_norm + " " + resume_norm
-        
-        # Vérifier les mots clés
-        especifiques_titre = [m for m in mots_cles_theme if m.lower() in titre_norm]
-        especifiques_resume = [m for m in mots_cles_theme if m.lower() in resume_norm and m not in especifiques_titre]
-        rob_total = [m for m in mots_robotique if m.lower() in complet]
-        san_total = [m for m in mots_cles_sante if m.lower() in complet]
-        
-        paires_titre = min(len([m for m in rob_total]), len([m for m in [m for m in mots_robotique]]))
-        paires_total = min(len(rob_total), len(san_total))
-        
-        if (len(especifiques_titre) + len(especifiques_resume) + paires_titre + (paires_total - paires_titre)) >= 1:
-            articles_filtres.append(a)
-    
-    # Trier par score (simplifié - sans le scoring complet qui a besoin de pandas)
-    articles_trates = articles_filtres[:limite]
-    
-    # Scores par défaut (minimaux)
-    for i, a in enumerate(articles_trates):
-        a["score"] = 50 - i * 3  # score décroissant simple
-        a["detail_pertinence"] = {
-            "specifiques_titre": [],
-            "specifiques_resume": [],
-            "mots_robotique": [],
-            "mots_sante": [],
-            "paires_titre": 0,
-            "paires_resume": 0,
-            "total_pondere": 0,
-            "points_mots_cles": 0,
-            "similarite": 0.0,
-            "points_similarite": 0,
-        }
-    
-    return articles_trates, {}
+        logger.warning(f"Collecte RSS partielle ou échouée : {e}")
+        articles_bruts, statuts = [], {}
+
+    nb_actives = sum(1 for s in statuts.values() if s.get("active"))
+    if progress_callback:
+        progress_callback("collecte_fin", {
+            "nb_articles": len(articles_bruts),
+            "actives": nb_actives,
+            "total": len(sites_list),
+        })
+
+    # Filtrage & scoring via processor
+    retenus = traiter(articles_bruts, theme, limite=limite)
+
+    # Enrichissement asynchrone des liens et auteurs retenus
+    try:
+        retenus = asyncio.run(enrichir(retenus))
+    except Exception as e:
+        logger.warning(f"Enrichissement partiel : {e}")
+
+    # Calcul du score final
+    articles_finaux = finaliser(retenus, theme, sites_dict)
+    articles_finaux.sort(key=lambda a: (a.get("score") or 0), reverse=True)
+
+    if progress_callback:
+        progress_callback("scoring_fin", {
+            "nb_retenus": len(articles_finaux),
+        })
+
+    return articles_finaux, statuts
 
 
-async def _collecter_sites(sites: list):
-    """Collecte asynchrone des flux RSS - fallback si import échoue."""
-    return [], {}
-
-
-def generer_reports(articles: list, theme_nom: str, date_gen: Optional[str] = None) -> Tuple[str, str]:
-    """Génère les rapports PDF et Markdown.
-    
-    Returns:
-        (chemin_pdf, chemin_md)
-    """
-    from datetime import datetime
+def generer_reports(articles: list, theme_nom: str, date_gen: Optional[datetime] = None) -> Tuple[str, str]:
+    """Génère les rapports PDF et Markdown."""
     if date_gen is None:
         date_gen = datetime.now()
-    
-    # Chemin de sortie hors de Git
-    output_dir = Path("output")
-    output_dir.mkdir(parents=True, exist_ok=True)
-    
-    pdf_path = output_dir / "rapport.pdf"
-    md_path = output_dir / "rapport.md"
-    
+
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    pdf_path = OUTPUT_DIR / "rapport.pdf"
+    md_path = OUTPUT_DIR / "rapport.md"
+
     generer_pdf(articles, theme_nom, pdf_path, date_gen)
     generer_markdown(articles, theme_nom, md_path, date_gen)
-    
+
     return str(pdf_path), str(md_path)
 
 
-def preparer_podcast(articles: list, theme: str, domaine: str = "veille technologique") -> dict:
-    """Prépare les données pour la génération du podcast.
-    
-    Returns:
-        dict avec les informations du podcast ready for generation
-    """
-    from article_contract import normaliser_articles
-    from editorial_contract import preparer_contexte_editorial, SyntheseEditoriale, SourceUtilisee, SujetEditorial
-    
-    # Normaliser articles
+def preparer_podcast(
+    articles: list,
+    theme: dict | str,
+    domaine: str = "robotique appliquée à la santé",
+    fiches_editoriales: Optional[dict] = None,
+) -> dict:
+    """Prépare les données pour la génération du podcast."""
     articles_norm = normaliser_articles(articles)
-    
-    # Préparer le contexte
-    try:
-        articles_prepares, catalogue = preparer_contexte_editorial(articles_norm)
-    except Exception as e:
-        logger.error(f"Erreur préparation contexte: {e}")
-        articles_prepares, catalogue = [], []
-    
+    if not articles_norm:
+        raise ValueError("Aucun article exploitable pour le podcast")
+
+    articles_prepares, catalogue = preparer_contexte_editorial(articles_norm, fiches_editoriales)
     if not articles_prepares:
         raise ValueError("Aucun article exploitable pour le podcast")
-    
-    # Générer la synthèse globale (optionnelle, avec fallback)
+
+    api_key_presente = bool(os.getenv("GEMINI_API_KEY"))
+    mode = "gemini" if api_key_presente else "degrade"
+
     synthese = None
-    try:
-        from resume_generator import get_client, MODEL
+    if api_key_presente:
         try:
-            client = get_client()
-            # Tentative de génération Gemini
-            from google.genai import types
             synthese = generer_synthese_globale(
-                articles_norm, domaine=domaine, fiches_editoriales=None, retourner_objet=True
+                articles_norm,
+                domaine=domaine,
+                fiches_editoriales=fiches_editoriales,
+                retourner_objet=True,
             )
-        except RuntimeError:
-            # GEMINI_API_KEY non disponible - synthèse texte par défaut
-            titres = [a.get("titre", "Sans titre") for a in articles_norm[:3]]
-            synthese = SyntheseEditoriale(
-                resume_global=f"Veille technologique covering {', '.join(titres)}",
-                sujets=[],
-                tendances=[],
-                liens_entre_actualites=[],
-                incertitudes_pertinentes=[],
-                sources_ids=[],
-            )
-    except Exception as e:
-        logger.warning(f"Synthèse globale en mode dégradé: {e}")
-    
+        except Exception as e:
+            logger.warning(f"Synthèse globale Gemini échouée, repli dégradé : {e}")
+            mode = "degrade"
+
+    if synthese is None:
+        titres = [a.get("titre", "Sans titre") for a in articles_prepares[:3]]
+        resume_fallback = f"Veille sur la robotique appliquée à la santé couvrant : {', '.join(titres)}."
+        sources_ids = [cat.source_id for cat in catalogue[:3]]
+        synthese = SyntheseEditoriale(
+            resume_global=resume_fallback,
+            sujets=[],
+            tendances=[],
+            liens_entre_actualites=[],
+            incertitudes_pertinentes=[],
+            sources_ids=sources_ids,
+        )
+
     return {
+        "mode": mode,
         "articles_prepares": articles_prepares,
         "catalogue": catalogue,
         "synthese": synthese,
+        "fiches_editoriales": fiches_editoriales,
+        "domaine": domaine,
     }
 
 
-def generer_podcast_episode(prepared: dict) -> Optional[dict]:
-    """Génère l'épisode podcast soit en mode Gemini, soit en mode dégradé.
-    
-    Returns:
-        dict avec les informations de l'épisode ou None
-    """
+def generer_podcast_episode(prepared: dict, duree_cible_minutes: float = 12.0) -> Optional[dict]:
+    """Génère l'épisode podcast soit en mode Gemini, soit en mode dégradé."""
     mode = prepared.get("mode", "degrade")
     articles_prepares = prepared.get("articles_prepares", [])
     catalogue = prepared.get("catalogue", [])
     synthese = prepared.get("synthese")
-    
+    fiches_editoriales = prepared.get("fiches_editoriales")
+    domaine = prepared.get("domaine", "robotique appliquée à la santé")
+
     if not articles_prepares:
         return None
-    
+
     if mode == "gemini":
-        # Essayer la génération Gemini réelle
         try:
             from podcast_generator import generer_podcast
             episode = generer_podcast(
                 articles_prepares,
-                domaine="veille technologique",
-                duree_cible_minutes=12,
+                fiches_editoriales=fiches_editoriales,
+                domaine=domaine,
+                duree_cible_minutes=duree_cible_minutes,
             )
-            return {"mode": "gemini", "episode": episode} if episode else None
+            if episode:
+                return {"mode": "gemini", "episode": episode}
         except Exception as e:
-            logger.warning(f"Génération Gemini échouée, passage en mode dégradé: {e}")
-    
-    # Mode dégradé - épisode structuré en dur
-    from editorial_contract import EpisodePodcast, SegmentPodcast, RepliquePodcast, ANIMATEURS, SourceUtilisee
-    
-    # Construire des segments avec les articles disponibles
+            logger.warning(f"Génération Gemini échouée, passage en mode dégradé : {e}")
+
+    # Mode dégradé garanti conforme au contrat éditorial
     segments = []
-    for i, article in enumerate(articles_prepares[:3]):
+    max_arts = min(len(articles_prepares), 3)
+
+    for i in range(max_arts):
+        pos = i + 1
+        source_id = f"article:article-local-{pos:05d}"
+        art = articles_prepares[i]
+        titre = art.get("titre") or "Sujet"
+        resume = art.get("resume") or "Avancée technologique dans le secteur de la santé."
+
         seg = SegmentPodcast(
-            type_segment="developpement",
-            sujet=article.get("titre", "Sujet")[:100] if article.get("titre") else "Sujet",
+            type_segment="developpement" if i > 0 else "introduction",
+            sujet=titre[:100],
+            sources_ids=[source_id],
             repliques=[
                 RepliquePodcast(
                     speaker_id="animateur_a",
                     speaker_name="Camille",
-                    texte=f"Intéressant comme annonce sur {article.get('titre', '')[:80]}",
-                    sources_ids=[f"article:article-local-{i:05d}"],
+                    texte=f"Aujourd'hui, nous explorons une avancée marquante : {titre}. {resume[:150]}.",
+                    sources_ids=[source_id],
                 ),
                 RepliquePodcast(
                     speaker_id="animateur_b",
                     speaker_name="Idriss",
-                    texte=f"Effectivement, il faut nuancer les claims faits dans cet article",
-                    sources_ids=[f"article:article-local-{i:05d}"],
+                    texte=f"Tout à fait Camille. Il est crucial d'analyser la faisabilité clinique et les données concrètes derrière cette annonce.",
+                    sources_ids=[source_id],
                 ),
             ],
         )
         segments.append(seg)
-    
-    # Compter mots approximatifs pour la durée
+
+    # Récupérer les sources depuis le catalogue canonique
+    sources_utilisees_ids = {s_id for seg in segments for s_id in seg.sources_ids}
+    sources_episode = [s for s in catalogue if s.source_id in sources_utilisees_ids]
+    if not sources_episode and catalogue:
+        sources_episode = catalogue[:max_arts]
+
     tout_texte = " ".join(
         replique.texte for seg in segments for replique in seg.repliques
     )
     nb_mots = len(tout_texte.split())
-    duree_estimee = round(nb_mots / 145, 2)  # 145 mots/minute
-    
+    duree_estimee = round(nb_mots / 145, 2)
+
     episode = EpisodePodcast(
-        titre_episode="Tech-Gardian Épisode de veille",
-        resume_episode=synthese.resume_global if synthese else "Résumé de l'épisode de veille technologique",
-        duree_estimee_minutes=max(duree_estimee, 5),
+        titre_episode="Tech-Gardian : Robotique appliquée à la santé",
+        sous_titre="Revue des innovations et avancées cliniques",
+        resume_episode=synthese.resume_global if synthese else "Synthèse des innovations récentes en robotique médicale.",
+        duree_estimee_minutes=max(duree_estimee, 5.0),
         debit_mots_par_minute=145,
-        sujets_principaux=["Technologie", "Robotique", "Santé"],
+        sujets_principaux=["Robotique médicale", "Santé", "Chirurgie de précision"],
         segments=segments,
-        sources=[
-            SourceUtilisee(source_id=f"article:article-local-{i:05d}", article_id=f"article-{i+1}")
-            for i in range(min(len(articles_prepares), 3))
-        ],
-        conclusion="À suivre dans le prochain numéro.",
+        sources=sources_episode,
+        conclusion="Restez connectés pour notre prochain point de veille technologique.",
     )
-    
+
     return {"mode": "degrade", "episode": episode}
+
+
+def sauvegarder_podcast_script(episode: EpisodePodcast, chemin: Path = OUTPUT_DIR / "podcast_script.json") -> Path:
+    """Exporte l'épisode au format JSON exploitable pour la synthèse vocale."""
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    donnees = {
+        "titre_episode": episode.titre_episode,
+        "sous_titre": episode.sous_titre,
+        "resume_episode": episode.resume_episode,
+        "duree_estimee_minutes": episode.duree_estimee_minutes,
+        "debit_mots_par_minute": episode.debit_mots_par_minute,
+        "sujets_principaux": episode.sujets_principaux,
+        "conclusion": episode.conclusion,
+        "sources": [s.model_dump() for s in episode.sources],
+        "segments": [
+            {
+                "type_segment": seg.type_segment,
+                "sujet": seg.sujet,
+                "sources_ids": seg.sources_ids,
+                "repliques": [
+                    {
+                        "speaker_id": r.speaker_id,
+                        "speaker_name": r.speaker_name,
+                        "texte": r.texte,
+                        "sources_ids": r.sources_ids,
+                    }
+                    for r in seg.repliques
+                ],
+            }
+            for seg in episode.segments
+        ],
+    }
+    with open(chemin, "w", encoding="utf-8") as f:
+        json.dump(donnees, f, ensure_ascii=False, indent=2)
+    return chemin
 
 
 def run_pipeline(
     limite: int = 15,
     theme: str = "robotique_sante",
-    domaine_podcast: str = "veille technologique",
+    domaine_podcast: str = "robotique appliquée à la santé",
     generer_audio: bool = False,
+    progress_callback: Optional[Callable[[str, dict], None]] = None,
+    duree_podcast_minutes: float = 12.0,
 ) -> Dict[str, Any]:
-    """Exécute le pipeline complet de Tech-Gardian.
-    
-    Orchestrates:
-    1. Chargement config
-    2. Collecte RSS (avec fallback)
-    3. Normalisation & dé-duplication
-    4. Filtrage thématique & scoring simplifié
-    5. Génération PDF/Markdown
-    6. Préparation podcast
-    7. Génération épisode podcast
-    
-    Returns:
-        dict avec les résultats et chemins des fichiers générés
-    """
+    """Exécute le pipeline complet de Tech-Gardian avec sauvegarde des métadonnées."""
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     result = {
         "success": False,
         "articles_count": 0,
+        "articles": [],
+        "statuts_sources": {},
         "pdf_path": None,
         "md_path": None,
         "podcast_episode": None,
+        "podcast_script_path": None,
+        "podcast_audio_path": None,
         "podcast_mode": None,
+        "ia_resumes_disponibles": False,
+        "meta_path": None,
         "errors": [],
     }
-    
+
     try:
-        # 1. Charger configuration
         config = charger_config()
-        logger.info("Configuration chargée avec succès")
-        
-        # 2. Collecter et traiter
-        articles_trates, statuts = collecter_et_traiter(config, limite=limite)
+        if progress_callback:
+            progress_callback("config_ok", {})
+
+        articles_trates, statuts = collecter_et_traiter(
+            config,
+            limite=limite,
+            theme_cle=theme,
+            progress_callback=progress_callback,
+        )
         result["articles_count"] = len(articles_trates)
+        result["articles"] = articles_trates
         result["statuts_sources"] = statuts
-        
-        # Vérifier qu'on a des articles
+
         if not articles_trates:
             result["errors"].append("Aucun article exploitable trouvé après collecte et filtrage")
             return result
-        
-        logger.info(f"{len(articles_trates)} articles traités avec succès")
-        
-        # 3. Générer reports PDF/Markdown
+
+        # Écriture de resultats_veille.json
+        res_veille_path = OUTPUT_DIR / "resultats_veille.json"
+        with open(res_veille_path, "w", encoding="utf-8") as f:
+            json.dump({
+                "date_execution": datetime.now(timezone.utc).isoformat(),
+                "statuts_sources": statuts,
+                "articles": articles_trates,
+            }, f, ensure_ascii=False, indent=2, default=str)
+
+        # Génération des résumés Gemini avec repli gracieux
+        fiches_editoriales = {}
+        articles_pour_rapport = articles_trates
+        if os.getenv("GEMINI_API_KEY"):
+            try:
+                if progress_callback:
+                    progress_callback("resumes_gemini_debut", {"nb_articles": len(articles_trates)})
+                arts_resumes, fiches = generer_resumes(articles_trates, taille_lot=5)
+                articles_pour_rapport = arts_resumes
+                fiches_editoriales = fiches
+                result["ia_resumes_disponibles"] = True
+                if progress_callback:
+                    progress_callback("resumes_gemini_fin", {})
+            except Exception as e:
+                logger.warning(f"Résumés Gemini échoués, repli résumés RSS : {e}")
+                result["ia_resumes_disponibles"] = False
+                if progress_callback:
+                    progress_callback("resumes_gemini_fallback", {"erreur": str(e)})
+        else:
+            if progress_callback:
+                progress_callback("resumes_gemini_skip", {})
+
+        # Génération des rapports PDF & Markdown
+        if progress_callback:
+            progress_callback("rapports_debut", {})
         theme_obj = config["themes"].get(theme, {})
-        pdf_path, md_path = generer_reports(articles_trates, theme_obj.get("nom", theme))
+        theme_nom = theme_obj.get("nom", "Robotique appliquée à la santé")
+        pdf_path, md_path = generer_reports(articles_pour_rapport, theme_nom)
         result["pdf_path"] = pdf_path
         result["md_path"] = md_path
-        logger.info(f"Rapports générés : PDF={pdf_path}, Markdown={md_path}")
-        
-        # 4. Préparer podcast
-        prepared = preparer_podcast(articles_trates, theme_obj, domaine_podcast)
-        
-        # 5. Générer épisode podcast
-        podcast_result = generer_podcast_episode(prepared)
-        if podcast_result:
-            result["podcast_episode"] = podcast_result.get("episode")
-            result["podcast_mode"] = podcast_result.get("mode", "connu")
-        else:
-            result["errors"].append("Génération podcast échouée")
-        
+        if progress_callback:
+            progress_callback("rapports_fin", {"pdf": pdf_path, "md": md_path})
+
+        # Préparation & génération du podcast
+        if progress_callback:
+            progress_callback("podcast_debut", {})
+        try:
+            prepared = preparer_podcast(
+                articles_pour_rapport,
+                theme=theme_obj,
+                domaine=domaine_podcast,
+                fiches_editoriales=fiches_editoriales,
+            )
+            podcast_res = generer_podcast_episode(prepared, duree_cible_minutes=duree_podcast_minutes)
+            if podcast_res and podcast_res.get("episode"):
+                ep = podcast_res["episode"]
+                result["podcast_episode"] = ep
+                result["podcast_mode"] = podcast_res.get("mode")
+                script_path = sauvegarder_podcast_script(ep)
+                result["podcast_script_path"] = str(script_path)
+
+                if generer_audio:
+                    try:
+                        from podcast_generator import generer_audio_podcast
+                        audio_path = generer_audio_podcast(ep, OUTPUT_DIR / "podcast.mp3")
+                        result["podcast_audio_path"] = str(audio_path)
+                    except Exception as err_audio:
+                        logger.warning(f"Audio Kokoro-82M indisponible : {err_audio}")
+                        result["errors"].append(f"Audio Kokoro-82M : {err_audio}")
+            else:
+                result["errors"].append("Génération de l'épisode podcast retournée vide")
+        except Exception as e:
+            logger.warning(f"Podcast non généré : {e}")
+            result["errors"].append(f"Podcast : {e}")
+
+        if progress_callback:
+            progress_callback("podcast_fin", {
+                "script": result["podcast_script_path"],
+                "audio": result["podcast_audio_path"],
+                "mode": result["podcast_mode"],
+            })
+
+        # Sauvegarde de meta.json
+        meta_path = OUTPUT_DIR / "meta.json"
+        now_utc = datetime.now(timezone.utc)
+        meta_data = {
+            "generated_at": now_utc.isoformat(),
+            "timestamp": now_utc.timestamp(),
+            "articles_count": len(articles_trates),
+            "sources_actives": sum(1 for s in statuts.values() if s.get("active")),
+            "sources_total": len(statuts),
+            "ia_resumes_disponibles": result["ia_resumes_disponibles"],
+        }
+        with open(meta_path, "w", encoding="utf-8") as f:
+            json.dump(meta_data, f, ensure_ascii=False, indent=2)
+        result["meta_path"] = str(meta_path)
+
         result["success"] = True
-        
+
     except Exception as e:
-        logger.exception("Erreur dans le pipeline principal")
+        logger.exception("Erreur pipeline")
         result["errors"].append(str(e))
-    
+
     return result

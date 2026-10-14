@@ -1,11 +1,22 @@
 import asyncio
-import requests
-import feedparser
 import re
-from bs4 import BeautifulSoup
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from bs4 import BeautifulSoup
+import feedparser
+import httpx
+
 from rss_discovery import decouvrir_flux
+
+NAVIGATOR_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/130.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/rss+xml, application/xml, text/xml, */*",
+    "Accept-Language": "en-US,en;q=0.9,fr;q=0.8",
+}
 
 
 def convertir_date(entree):
@@ -43,8 +54,9 @@ def nettoyer_resume(texte):
     return re.sub(r"\s+The post\s.+?\sappeared first on\s.+$", "", propre,
                   flags=re.I | re.S).strip()
 
+
 def compter_liens_externes(texte_html, url_article):
-    """Compte les liens pointant vers un autre domaine avant nettoyage HTML[cite: 1]."""
+    """Compte les liens pointant vers un autre domaine avant nettoyage HTML."""
     if not texte_html:
         return 0
     soup = BeautifulSoup(texte_html, "html.parser")
@@ -58,14 +70,14 @@ def compter_liens_externes(texte_html, url_article):
 
 
 async def collecter(sites):
-    """Lit tous les flux et renvoie un tuple (articles, statuts_sources)[cite: 1]."""
+    """Lit tous les flux et renvoie un tuple (articles, statuts_sources)."""
     articles = []
     statuts_sources = {}
 
     async with httpx.AsyncClient(
-        timeout=10.0,
+        timeout=15.0,
         follow_redirects=True,
-        headers={"User-Agent": "BotVeilleTechnologique/1.0"}
+        headers=NAVIGATOR_HEADERS,
     ) as client:
 
         async def traiter_site(site):
@@ -76,12 +88,34 @@ async def collecter(sites):
                     statuts_sources[source_id] = {
                         "active": False,
                         "dernier_article": None,
-                        "erreur": "Flux introuvable"
+                        "erreur": "Flux introuvable",
                     }
                     return
 
-                reponse = await client.get(flux_url)
-                reponse.raise_for_status()
+                # Essai avec 1 retry si échec réseau/403
+                reponse = None
+                dernier_err = None
+                for tentative in range(2):
+                    try:
+                        reponse = await client.get(flux_url)
+                        if reponse.status_code in (403, 503) and tentative == 0:
+                            await asyncio.sleep(1.0)
+                            continue
+                        reponse.raise_for_status()
+                        break
+                    except Exception as err:
+                        dernier_err = err
+                        if tentative == 0:
+                            await asyncio.sleep(1.0)
+
+                if reponse is None or reponse.is_error:
+                    msg = str(dernier_err) if dernier_err else f"HTTP {getattr(reponse, 'status_code', 'erreur')}"
+                    statuts_sources[source_id] = {
+                        "active": False,
+                        "dernier_article": None,
+                        "erreur": msg,
+                    }
+                    return
 
                 flux = feedparser.parse(reponse.content)
 
@@ -89,12 +123,12 @@ async def collecter(sites):
                     statuts_sources[source_id] = {
                         "active": False,
                         "dernier_article": None,
-                        "erreur": "Flux illisible"
+                        "erreur": "Flux illisible",
                     }
                     return
 
                 dates_articles = []
-                
+
                 for entree in flux.entries:
                     titre = entree.get("title", "").strip()
                     url = entree.get("link", "").strip()
@@ -113,7 +147,7 @@ async def collecter(sites):
                     )
 
                     auteur = entree.get("author", None)
-                    if auteur in ["admin", "redaction", site["nom"]]:
+                    if auteur in ["admin", "redaction", site.get("nom")]:
                         auteur = None
 
                     auteurs = [a.get("name") for a in entree.get("authors", []) if "name" in a]
@@ -121,11 +155,11 @@ async def collecter(sites):
                     contenu = entree.get("content")
                     html_complet = contenu[0].get("value", "") if contenu else resume_brut
                     nb_liens = compter_liens_externes(html_complet, url)
-                    
+
                     articles.append({
                         "titre": titre,
                         "url": url,
-                        "source": site["nom"],
+                        "source": site.get("nom", source_id),
                         "source_id": source_id,
                         "date": date_dt,
                         "resume": nettoyer_resume(resume_brut),
@@ -133,7 +167,7 @@ async def collecter(sites):
                         "auteurs": auteurs,
                         "contact": contact,
                         "nb_liens_externes": nb_liens,
-                        "lien_ok": None  # Renseigné plus tard par enrichir()[cite: 1]
+                        "lien_ok": None,  # Renseigné par enrichir()
                     })
 
                 dernier_art = max(dates_articles) if dates_articles else None
@@ -148,14 +182,14 @@ async def collecter(sites):
                 statuts_sources[source_id] = {
                     "active": actif,
                     "dernier_article": dernier_art,
-                    "erreur": None
+                    "erreur": None,
                 }
 
             except Exception as erreur:
                 statuts_sources[source_id] = {
                     "active": False,
                     "dernier_article": None,
-                    "erreur": str(erreur)
+                    "erreur": str(erreur),
                 }
 
         await asyncio.gather(
@@ -164,12 +198,13 @@ async def collecter(sites):
 
     return articles, statuts_sources
 
+
 async def enrichir(articles):
     """Vérifie le lien et complète l'auteur, en parallèle."""
     async with httpx.AsyncClient(
-        timeout=5.0,
+        timeout=8.0,
         follow_redirects=True,
-        headers={"User-Agent": "BotVeilleTechnologique/1.0"}
+        headers=NAVIGATOR_HEADERS,
     ) as client:
         await asyncio.gather(*(verifier_article(client, a) for a in articles))
     return articles
@@ -184,16 +219,13 @@ async def verifier_article(client, article):
     besoin_auteur = not article.get("auteur") and not article.get("auteurs")
     try:
         if besoin_auteur:
-            reponse = await client.get(url)              # il faut le corps de la page
+            reponse = await client.get(url)
         else:
             reponse = await client.head(url)
             if reponse.status_code in (403, 405, 429, 501):
                 reponse = await client.get(url)
     except Exception:
-        article["lien_ok"] = None                        # délai dépassé ou autre : incertain
-        return
-    except Exception:
-        article["lien_ok"] = None                        # délai dépassé ou autre : incertain
+        article["lien_ok"] = None
         return
 
     code = reponse.status_code
@@ -202,11 +234,13 @@ async def verifier_article(client, article):
     elif code in (404, 410):
         article["lien_ok"] = False
     else:
-        article["lien_ok"] = None                        # 403, 429, 5xx : on ne sait pas
+        article["lien_ok"] = None
 
     if article["lien_ok"] and besoin_auteur:
-        soup = BeautifulSoup(reponse.text, "html.parser")
-        meta = soup.find("meta", attrs={"name": ["author", "parsely-author"]})
-        if meta and meta.get("content"):
-            article["auteur"] = meta["content"].strip()
-   
+        try:
+            soup = BeautifulSoup(reponse.text, "html.parser")
+            meta = soup.find("meta", attrs={"name": ["author", "parsely-author"]})
+            if meta and meta.get("content"):
+                article["auteur"] = meta["content"].strip()
+        except Exception:
+            pass

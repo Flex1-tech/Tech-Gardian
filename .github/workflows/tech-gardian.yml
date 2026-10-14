@@ -1,0 +1,165 @@
+name: Tech-Gardian Pipeline
+
+on:
+  # 1. Exécution automatique bimensuelle (Lundi et Jeudi à 07:00 UTC = 08:00 Bénin)
+  schedule:
+    - cron: "0 7 * * 1,4"
+
+  # 2. Déclenchement manuel via l'interface GitHub
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Mode de génération (report, podcast, both)"
+        required: true
+        default: "both"
+        type: choice
+        options:
+          - both
+          - report
+          - podcast
+      limite:
+        description: "Nombre d'articles retenus (1 à 30)"
+        required: false
+        default: "15"
+      duree:
+        description: "Durée cible du podcast en minutes (3 à 20)"
+        required: false
+        default: "12"
+
+  # 3. Déclenchement par le Cloudflare Worker (commandes Telegram /veille et /podcast)
+  repository_dispatch:
+    types:
+      - generate_report
+      - generate_podcast
+
+concurrency:
+  group: tech-gardian
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-run:
+    name: Veille Robotique & Santé
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Récupération du code source
+        uses: actions/checkout@v4
+
+      - name: Configuration de Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Restauration du cache output/
+        uses: actions/cache@v4
+        with:
+          path: output/
+          key: output-${{ github.run_id }}
+          restore-keys: |
+            output-
+
+      - name: Installation des dépendances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyyaml
+
+      - name: Installation de ffmpeg (si audio actif)
+        if: vars.ENABLE_AUDIO == 'true' || vars.ENABLE_AUDIO == '1'
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Exécution des tests unitaires
+        run: |
+          python -m unittest test_reports test_podcast test_consistency
+
+      - name: Détermination sécurisée des paramètres
+        id: params
+        run: |
+          python -c "
+          import os
+          event_name = os.environ.get('GITHUB_EVENT_NAME', '')
+          action = os.environ.get('EVENT_ACTION', '')
+
+          mode = 'both'
+          source = 'manual'
+          force = '0'
+
+          if event_name == 'schedule':
+              mode = 'schedule'
+              source = 'schedule'
+              force = '1'
+          elif event_name == 'repository_dispatch':
+              source = 'telegram'
+              if action == 'generate_report':
+                  mode = 'report'
+              elif action == 'generate_podcast':
+                  mode = 'podcast'
+          elif event_name == 'workflow_dispatch':
+              mode = os.environ.get('INPUT_MODE', 'both') or 'both'
+              force = '1'
+
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write(f'mode={mode}\n')
+              f.write(f'source={source}\n')
+              f.write(f'force={force}\n')
+          "
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          INPUT_MODE: ${{ inputs.mode }}
+
+      - name: Exécution du Bot Runner
+        env:
+          RUN_MODE: ${{ steps.params.outputs.mode }}
+          RUN_SOURCE: ${{ steps.params.outputs.source }}
+          RUN_FORCE: ${{ steps.params.outputs.force }}
+          PAYLOAD_CHAT_ID: ${{ github.event.client_payload.chat_id }}
+          PAYLOAD_LIMITE: ${{ github.event.client_payload.limite }}
+          PAYLOAD_DUREE: ${{ github.event.client_payload.duree }}
+          INPUT_LIMITE: ${{ inputs.limite }}
+          INPUT_DUREE: ${{ inputs.duree }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          ENABLE_AUDIO: ${{ vars.ENABLE_AUDIO }}
+        run: |
+          python -c "
+          import os, subprocess, sys
+
+          mode = os.environ.get('RUN_MODE', 'both')
+          source = os.environ.get('RUN_SOURCE', 'manual')
+          force = os.environ.get('RUN_FORCE', '0') == '1'
+
+          chat_id = os.environ.get('PAYLOAD_CHAT_ID', '').strip()
+          limite = os.environ.get('PAYLOAD_LIMITE') or os.environ.get('INPUT_LIMITE', '15')
+          duree = os.environ.get('PAYLOAD_DUREE') or os.environ.get('INPUT_DUREE', '12')
+
+          cmd = [sys.executable, 'bot_runner.py', '--mode', mode, '--source', source]
+          if chat_id:
+              cmd.extend(['--chat-id', chat_id])
+          if limite:
+              cmd.extend(['--limite', str(limite)])
+          if duree:
+              cmd.extend(['--duree', str(duree)])
+          if force:
+              cmd.append('--force')
+
+          sys.exit(subprocess.call(cmd))
+          "
+
+      - name: Sauvegarde des artefacts output/
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tech-gardian-artifacts
+          path: output/
+          retention-days: 14
