@@ -23,6 +23,11 @@ MODEL_DIR = Path("models")
 DEFAULT_ONNX_MODEL = MODEL_DIR / "kokoro-v1.0.onnx"
 DEFAULT_VOICES_BIN = MODEL_DIR / "voices-v1.0.bin"
 
+# Emplacement racine du projet pour la localisation déterministe des voix clonées
+PROJECT_ROOT = Path(__file__).resolve().parent
+DEFAULT_VOICE_CAMILLE_FILE = PROJECT_ROOT / "ff_perso.pt"
+DEFAULT_VOICE_IDRISS_FILE = PROJECT_ROOT / "mm_perso.pt"
+
 # URLs officielles des fichiers de poids Kokoro-82M ONNX
 KOKORO_ONNX_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.onnx"
 KOKORO_VOICES_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin"
@@ -67,6 +72,7 @@ class KokoroEngine:
         self.telecharger_si_absent = telecharger_si_absent
         self._kokoro_instance = None
         self._mode = None  # "onnx" ou "torch"
+        self._voix_camille = None
         self._voix_idriss = None
 
 
@@ -105,19 +111,43 @@ class KokoroEngine:
             logger.info("Chargement du modèle Kokoro-82M PyTorch (KPipeline)...")
             self._kokoro_instance = KPipeline(lang_code="f")
 
-            chemin_voix = Path("mm_perso.pt")
-            if chemin_voix.is_file():
-                import torch
-                self._voix_idriss = torch.load(
-                    chemin_voix,
-                    map_location="cpu",
-                    weights_only=True,
-                )
-                logger.info("Voix masculine clonée chargée depuis mm_perso.pt")
+            import torch
+
+            # Voix féminine personnalisée de Camille (ff_perso.pt)
+            chemin_camille = Path(os.getenv("KOKORO_VOICE_CAMILLE_FILE", str(DEFAULT_VOICE_CAMILLE_FILE)))
+            if not chemin_camille.is_file() and (PROJECT_ROOT / "ff_perso.pt").is_file():
+                chemin_camille = PROJECT_ROOT / "ff_perso.pt"
+            elif not chemin_camille.is_file() and Path("ff_perso.pt").is_file():
+                chemin_camille = Path("ff_perso.pt")
+
+            if chemin_camille.is_file():
+                try:
+                    self._voix_camille = torch.load(chemin_camille, map_location="cpu", weights_only=True)
+                    logger.info(f"Voix féminine personnalisée (Camille) chargée depuis {chemin_camille.name}")
+                except Exception as e_cam:
+                    logger.warning(f"Erreur chargement voix féminine {chemin_camille.name} : {e_cam}, repli sur voix de secours.")
+                    self._voix_camille = None
             else:
-                raise FileNotFoundError(
-                    "Fichier de voix masculine absent : mm_perso.pt"
-                )
+                logger.warning(f"Fichier de voix féminine personnalisée absent ({chemin_camille.name}), repli sur voix de secours.")
+                self._voix_camille = None
+
+            # Voix masculine personnalisée d'Idriss (mm_perso.pt)
+            chemin_idriss = Path(os.getenv("KOKORO_VOICE_IDRISS_FILE", str(DEFAULT_VOICE_IDRISS_FILE)))
+            if not chemin_idriss.is_file() and (PROJECT_ROOT / "mm_perso.pt").is_file():
+                chemin_idriss = PROJECT_ROOT / "mm_perso.pt"
+            elif not chemin_idriss.is_file() and Path("mm_perso.pt").is_file():
+                chemin_idriss = Path("mm_perso.pt")
+
+            if chemin_idriss.is_file():
+                try:
+                    self._voix_idriss = torch.load(chemin_idriss, map_location="cpu", weights_only=True)
+                    logger.info(f"Voix masculine personnalisée (Idriss) chargée depuis {chemin_idriss.name}")
+                except Exception as e_idr:
+                    logger.warning(f"Erreur chargement voix masculine {chemin_idriss.name} : {e_idr}, repli sur voix de secours.")
+                    self._voix_idriss = None
+            else:
+                logger.warning(f"Fichier de voix masculine absent : {chemin_idriss.name}")
+                self._voix_idriss = None
 
             self._mode = "torch"
             logger.info("Kokoro-82M KPipeline initialisé avec succès.")
@@ -152,7 +182,12 @@ class KokoroEngine:
         elif self._mode == "torch":
             morceaux = []
 
-            voix_effective = self._voix_idriss if voix == "mm_perso" else voix
+            if voix in ("ff_perso", "animateur_a", "camille"):
+                voix_effective = self._voix_camille if self._voix_camille is not None else "ff_siwis"
+            elif voix in ("mm_perso", "animateur_b", "idriss"):
+                voix_effective = self._voix_idriss if self._voix_idriss is not None else "am_adam"
+            else:
+                voix_effective = voix
 
             generator = self._kokoro_instance(
                 texte,
@@ -200,24 +235,80 @@ def determiner_code_langue_espeak(langue: str = "fr") -> str:
     return code or "fr-fr"
 
 
-def charger_voix_idriss_numpy(chemin_voix: Path = Path("mm_perso.pt")) -> Optional[np.ndarray]:
-    """Extrait le tenseur de style vocal depuis mm_perso.pt sans dépendance à PyTorch."""
-    if not chemin_voix.is_file():
-        return None
+def extraire_tenseur_voix_numpy(
+    chemin_voix: Union[Path, str],
+    nom_voix: str = "inconnue",
+) -> Optional[np.ndarray]:
+    """Extrait et valide un tenseur de style vocal depuis une archive .pt (TorchScript/PyTorch).
+
+    Ne dépend pas nécessairement de PyTorch (supporte l'extraction directe depuis l'archive zip).
+    Valide les dimensions (510, 1, 256) et l'intégrité des nombres flottants.
+    """
+    p = Path(chemin_voix)
+    if not p.is_file():
+        if not p.is_absolute() and (PROJECT_ROOT / p).is_file():
+            p = PROJECT_ROOT / p
+        elif Path(p.name).is_file():
+            p = Path(p.name)
+        else:
+            return None
+
+    # 1. Tentative d'extraction directe via zipfile (compatible sans torch)
     try:
         import zipfile
-        with zipfile.ZipFile(chemin_voix) as z:
-            fichiers_data = [name for name in z.namelist() if "data/0" in name or name.endswith("/0")]
-            if fichiers_data:
-                with z.open(fichiers_data[0]) as f:
-                    arr = np.frombuffer(f.read(), dtype=np.float32)
-                    if arr.size == 130560:
-                        return arr.reshape(510, 1, 256)
-                    elif arr.size >= 256:
-                        return arr
-    except Exception as e:
-        logger.warning(f"Impossible d'extraire la voix numpy depuis {chemin_voix} : {e}")
+        if zipfile.is_zipfile(p):
+            with zipfile.ZipFile(p) as z:
+                fichiers_data = [name for name in z.namelist() if "data/0" in name or name.endswith("/0")]
+                if fichiers_data:
+                    with z.open(fichiers_data[0]) as f:
+                        arr = np.frombuffer(f.read(), dtype=np.float32)
+                        if arr.size == 130560:  # 510 * 1 * 256
+                            arr_3d = arr.reshape(510, 1, 256)
+                            if np.all(np.isfinite(arr_3d)):
+                                return arr_3d
+                            logger.warning(f"Tenseur de voix {nom_voix} dans {p.name} contient des valeurs non finies (NaN/Inf).")
+                        elif arr.size >= 256 and np.all(np.isfinite(arr)):
+                            return arr
+    except Exception as e_zip:
+        logger.debug(f"Extraction zipfile pour {nom_voix} ({p.name}) non aboutie : {e_zip}")
+
+    # 2. Repli avec PyTorch si disponible
+    try:
+        import torch
+        data = torch.load(p, map_location="cpu", weights_only=True)
+        if isinstance(data, torch.Tensor):
+            arr = data.detach().cpu().numpy().astype(np.float32)
+            if arr.size == 130560:
+                arr_3d = arr.reshape(510, 1, 256)
+                if np.all(np.isfinite(arr_3d)):
+                    return arr_3d
+            elif np.all(np.isfinite(arr)):
+                return arr
+    except Exception as e_torch:
+        logger.debug(f"Chargement torch pour {nom_voix} ({p.name}) échoué : {e_torch}")
+
+    logger.warning(f"Impossible d'extraire un tenseur de style vocal valide pour {nom_voix} depuis {p}.")
     return None
+
+
+def charger_voix_camille_numpy(
+    chemin_voix: Optional[Union[Path, str]] = None,
+) -> Optional[np.ndarray]:
+    """Extrait le tenseur de style vocal pour Camille depuis ff_perso.pt sans dépendance à PyTorch."""
+    if chemin_voix is None:
+        chemin_env = os.getenv("KOKORO_VOICE_CAMILLE_FILE")
+        chemin_voix = Path(chemin_env) if chemin_env else DEFAULT_VOICE_CAMILLE_FILE
+    return extraire_tenseur_voix_numpy(chemin_voix, nom_voix="Camille (ff_perso)")
+
+
+def charger_voix_idriss_numpy(
+    chemin_voix: Optional[Union[Path, str]] = None,
+) -> Optional[np.ndarray]:
+    """Extrait le tenseur de style vocal pour Idriss depuis mm_perso.pt sans dépendance à PyTorch."""
+    if chemin_voix is None:
+        chemin_env = os.getenv("KOKORO_VOICE_IDRISS_FILE")
+        chemin_voix = Path(chemin_env) if chemin_env else DEFAULT_VOICE_IDRISS_FILE
+    return extraire_tenseur_voix_numpy(chemin_voix, nom_voix="Idriss (mm_perso)")
 
 
 def generer_audio_secours_francais(
@@ -342,10 +433,26 @@ def generer_audio_podcast(
         raise RuntimeError("Kokoro-82M n'a pas pu être initialisé : vérifiez les dépendances et les fichiers de poids.")
 
     try:
-        # Attribution des voix Kokoro-82M
-        voix_camille = os.getenv("KOKORO_VOICE_CAMILLE", "ff_siwis")
+        # Attribution rigoureuse des voix personnalisées Kokoro-82M
+        # 1. Voix féminine personnalisée pour Camille (ff_perso.pt avec repli explicite sur ff_siwis)
+        voix_camille_np = charger_voix_camille_numpy()
+        if voix_camille_np is not None:
+            logger.info("Voix féminine personnalisée de Camille (ff_perso.pt) chargée et activée.")
+            voix_camille = voix_camille_np
+        else:
+            secours_camille = os.getenv("KOKORO_VOICE_CAMILLE", "ff_siwis")
+            logger.warning(f"Voix personnalisée ff_perso.pt indisponible pour Camille, repli sur {secours_camille}.")
+            voix_camille = secours_camille
+
+        # 2. Voix masculine personnalisée pour Idriss (mm_perso.pt avec repli explicite sur am_adam)
         voix_idriss_np = charger_voix_idriss_numpy()
-        voix_idriss = voix_idriss_np if voix_idriss_np is not None else os.getenv("KOKORO_VOICE_IDRISS", "am_adam")
+        if voix_idriss_np is not None:
+            logger.info("Voix masculine personnalisée d'Idriss (mm_perso.pt) chargée et activée.")
+            voix_idriss = voix_idriss_np
+        else:
+            secours_idriss = os.getenv("KOKORO_VOICE_IDRISS", "am_adam")
+            logger.warning(f"Voix personnalisée mm_perso.pt indisponible pour Idriss, repli sur {secours_idriss}.")
+            voix_idriss = secours_idriss
 
         pistes: List[np.ndarray] = []
         pause_replique = np.zeros(int(SAMPLE_RATE * 0.4), dtype=np.float32)   # 400ms de silence
@@ -361,16 +468,21 @@ def generer_audio_podcast(
 
             for replique in repliques:
                 speaker_id = getattr(replique, "speaker_id", None)
+                speaker_name = getattr(replique, "speaker_name", None)
                 texte = getattr(replique, "texte", None)
-                if speaker_id is None and isinstance(replique, dict):
-                    speaker_id = replique.get("speaker_id")
-                    texte = replique.get("texte")
+                if isinstance(replique, dict):
+                    speaker_id = speaker_id or replique.get("speaker_id")
+                    speaker_name = speaker_name or replique.get("speaker_name")
+                    texte = texte or replique.get("texte")
 
                 if not texte or not texte.strip():
                     continue
 
-                # Choix de la voix selon l'animateur
-                voix = voix_camille if speaker_id == "animateur_a" else voix_idriss
+                # Choix strict de la voix selon l'animateur :
+                # Camille (animateur_a) = voix féminine personnalisée ff_perso.pt
+                # Idriss (animateur_b)  = voix masculine personnalisée mm_perso.pt
+                est_camille = (speaker_id == "animateur_a") or (speaker_id is None and speaker_name == "Camille")
+                voix = voix_camille if est_camille else voix_idriss
                 vitesse = 1.0
 
                 audio_chunk = engine.synthetiser_texte(texte, voix=voix, speed=vitesse, lang="fr-fr")
