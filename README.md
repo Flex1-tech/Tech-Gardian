@@ -39,6 +39,9 @@ Le bot Telegram est public et accessible sans liste blanche.
 
 ### Secrets GitHub Actions (`Settings > Secrets and variables > Actions > Secrets`)
 - `GEMINI_API_KEY` : Clé d'API Google Gemini (résumés enrichis et script éditorial).
+- `MISTRAL_API_KEY` : Clé d'API Mistral AI (fallback niveau 2 pour les résumés et scripts).
+- `GROQ_API_KEY` : Clé d'API Groq (fallback niveau 3 ultra-rapide).
+- `GROK_API_KEY` : Alias de compatibilité pour `GROQ_API_KEY`.
 - `TELEGRAM_BOT_TOKEN` : Token fourni par `@BotFather`.
 - `TELEGRAM_CHAT_ID` : Chat ID de l'administrateur / destinataire par défaut.
 - `CF_ACCOUNT_ID` : ID de compte Cloudflare.

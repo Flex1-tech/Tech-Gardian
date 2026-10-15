@@ -1,0 +1,96 @@
+name: Test Podcast & Audio Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_gemini:
+        description: "Tester l'appel réel Gemini (nécessite secret GEMINI_API_KEY)"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  test-audio-linux:
+    name: Validation Audio Français (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Récupération du code
+        uses: actions/checkout@v4
+
+      - name: Configuration de Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Installation des dépendances système (ffmpeg & espeak-ng)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng
+
+      - name: Vérification des voix eSpeak françaises
+        run: |
+          espeak-ng --voices=fr
+
+      - name: Installation des dépendances Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Cache des modèles Kokoro-82M
+        uses: actions/cache@v4
+        with:
+          path: models/
+          key: kokoro-models-v1.0
+
+      - name: Exécution des tests unitaires complets
+        run: |
+          python -m unittest test_ai_fallback test_podcast test_reports test_consistency test_audit_validation test_architecture_a_scenarios
+
+      - name: Test de génération audio isolé (sans réseau externe ni Telegram)
+        run: |
+          python -c "
+          from pathlib import Path
+          from editorial_contract import EpisodePodcast, SegmentPodcast, RepliquePodcast, SourceUtilisee
+          from kokoro_tts import generer_audio_podcast
+
+          episode = EpisodePodcast(
+              titre_episode='Test Validation Audio Français',
+              resume_episode='Validation du pipeline de synthèse vocale',
+              duree_estimee_minutes=1.0,
+              debit_mots_par_minute=145,
+              sujets_principaux=['Test', 'Robotique'],
+              segments=[
+                  SegmentPodcast(
+                      type_segment='introduction',
+                      sujet='Introduction',
+                      sources_ids=['src:test'],
+                      repliques=[
+                          RepliquePodcast(speaker_id='animateur_a', speaker_name='Camille', texte='Bonjour et bienvenue dans Tech-Gardian.', sources_ids=['src:test']),
+                          RepliquePodcast(speaker_id='animateur_b', speaker_name='Idriss', texte='Ravi de vous retrouver pour ce point sur la robotique.', sources_ids=['src:test'])
+                      ]
+                  )
+              ],
+              sources=[SourceUtilisee(source_id='src:test', article_id='art1')],
+              conclusion='Fin du test.'
+          )
+
+          sortie = generer_audio_podcast(episode, Path('output/test_validation.mp3'), autoriser_secours=True)
+          print('Fichier audio généré avec succès :', sortie)
+          assert sortie.is_file(), 'Le fichier audio n\'existe pas'
+          taille = sortie.stat().st_size
+          print('Taille du fichier audio :', taille, 'octets')
+          assert taille > 1024, f'Fichier audio trop petit : {taille} octets'
+          print('Validation audio réussie à 100% !')
+          "
+
+      - name: Sauvegarde de l'artefact audio généré
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-audio-validation
+          path: output/
+          retention-days: 5

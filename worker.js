@@ -69,7 +69,7 @@ function uuidv4() {
 }
 
 /** Calcule la clé canonique de cache partagé selon tous les paramètres déterminants. */
-function calculerCacheKey(commande, limite = 15, duree = 12, theme = "robotique_sante", version = "v1") {
+function calculerCacheKey(commande, limite = 15, duree = 3, theme = "robotique_sante", version = "v1") {
   if (commande === "veille" || commande === "report") {
     return `veille:${version}:th=${theme}:lim=${limite}`;
   }
@@ -86,7 +86,7 @@ function genererTexteAide() {
   }
   texte += "\n<b>Arguments optionnels :</b>\n";
   texte += "• <code>/veille 10</code> (1 à 30 articles retenus, défaut 15)\n";
-  texte += "• <code>/podcast 8</code> (3 à 20 minutes cibles, défaut 12)\n\n";
+  texte += "• <code>/podcast 8</code> (3 à 20 minutes cibles, défaut 3)\n\n";
   texte += "<i>Confidentialité : Seul votre identifiant Telegram (chat_id) est conservé pour les abonnements.</i>";
   return texte;
 }
@@ -404,7 +404,7 @@ async function recupererDemandesOrphelines(env) {
             chatId,
             dem.id,
             dem.params?.limite || 15,
-            dem.params?.duree || 12
+            dem.params?.duree || 3
           );
 
           if (ok) {
@@ -582,7 +582,7 @@ export default {
 
       // 3. Validation et bornage des paramètres
       let limite = 15;
-      let duree = 12;
+      let duree = 3;
 
       if (commandeBrute === "veille" && argumentStr) {
         const val = parseInt(argumentStr, 10);

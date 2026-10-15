@@ -125,7 +125,9 @@ def preparer_podcast(
     if not articles_prepares:
         raise ValueError("Aucun article exploitable pour le podcast")
 
-    api_key_presente = bool(os.getenv("GEMINI_API_KEY"))
+    from ai_fallback import est_ia_disponible
+
+    api_key_presente = est_ia_disponible()
     mode = "gemini" if api_key_presente else "degrade"
 
     synthese = None
@@ -164,7 +166,7 @@ def preparer_podcast(
     }
 
 
-def generer_podcast_episode(prepared: dict, duree_cible_minutes: float = 12.0) -> Optional[dict]:
+def generer_podcast_episode(prepared: dict, duree_cible_minutes: float = 3.0) -> Optional[dict]:
     """Génère l'épisode podcast soit en mode Gemini, soit en mode dégradé."""
     mode = prepared.get("mode", "degrade")
     articles_prepares = prepared.get("articles_prepares", [])
@@ -290,7 +292,7 @@ def run_pipeline(
     domaine_podcast: str = "robotique appliquée à la santé",
     generer_audio: bool = False,
     progress_callback: Optional[Callable[[str, dict], None]] = None,
-    duree_podcast_minutes: float = 12.0,
+    duree_podcast_minutes: float = 3.0,
     generer_podcast: bool = True,
     generer_rapport: bool = True,
 ) -> Dict[str, Any]:
@@ -342,8 +344,9 @@ def run_pipeline(
 
         # Génération des résumés Gemini avec repli gracieux
         fiches_editoriales = {}
-        articles_pour_rapport = articles_trates
-        if os.getenv("GEMINI_API_KEY"):
+        from ai_fallback import est_ia_disponible
+
+        if est_ia_disponible():
             try:
                 if progress_callback:
                     progress_callback("resumes_gemini_debut", {"nb_articles": len(articles_trates)})

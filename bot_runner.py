@@ -66,7 +66,7 @@ GITHUB_API_URL = "https://api.github.com"
 def calculer_cache_key(
     mode: str,
     limite: int = 15,
-    duree: float = 12.0,
+    duree: float = 3.0,
     theme: str = "robotique_sante",
     version: str = "v1",
 ) -> str:
@@ -82,13 +82,13 @@ def calculer_cache_key(
         try:
             duree = max(3.0, min(20.0, float(duree)))
         except (ValueError, TypeError):
-            duree = 12.0
+            duree = 3.0
         return f"podcast:{version}:th={theme}:dur={int(duree)}"
     else:  # both / schedule
         try:
             duree = max(3.0, min(20.0, float(duree)))
         except (ValueError, TypeError):
-            duree = 12.0
+            duree = 3.0
         return f"both:{version}:th={theme}:lim={limite}:dur={int(duree)}"
 
 
@@ -410,7 +410,7 @@ def generer_audio_si_active(podcast_script_path: Optional[Path]) -> Optional[Pat
         with open(podcast_script_path, "r", encoding="utf-8") as f:
             script_data = json.load(f)
 
-        audio_file = generer_audio_podcast(script_data, OUTPUT_DIR / "podcast.mp3")
+        audio_file = generer_audio_podcast(script_data, OUTPUT_DIR / "podcast.mp3", autoriser_secours=True)
         if audio_file and audio_file.is_file() and audio_file.stat().st_size > 1024:
             logger.info(f"Podcast audio Kokoro-82M prêt : {audio_file} ({audio_file.stat().st_size} octets)")
             return audio_file
@@ -633,7 +633,7 @@ def orchestrer_run(
     mode: str = "both",
     chat_id: Optional[str] = None,
     limite: int = 15,
-    duree: float = 12.0,
+    duree: float = 3.0,
     source: str = "manual",
     force: bool = False,
     queue_id: Optional[str] = None,
@@ -650,7 +650,7 @@ def orchestrer_run(
     try:
         duree = max(3.0, min(20.0, float(duree)))
     except (ValueError, TypeError):
-        duree = 12.0
+        duree = 3.0
 
     import re
     if chat_id and not re.match(r"^-?\d+$", str(chat_id).strip()):
@@ -716,7 +716,7 @@ def orchestrer_run(
                             "command": prochaine.get("type", "veille"),
                             "cache_key": prochaine_key,
                             "limite": prochaine.get("params", {}).get("limite", 15),
-                            "duree": prochaine.get("params", {}).get("duree", 12),
+                            "duree": prochaine.get("params", {}).get("duree", 3),
                             "chat_id": prochaine.get("chat_id", ""),
                             "req_id": prochaine.get("id", ""),
                         }
@@ -995,7 +995,7 @@ def main():
     )
     parser.add_argument("--chat-id", type=str, default=None, help="Chat ID Telegram du destinataire")
     parser.add_argument("--limite", type=int, default=15, help="Nombre max d'articles retenus")
-    parser.add_argument("--duree", type=float, default=12.0, help="Durée cible du podcast en minutes")
+    parser.add_argument("--duree", type=float, default=3.0, help="Durée cible du podcast en minutes")
     parser.add_argument(
         "--source",
         choices=["manual", "schedule", "telegram"],

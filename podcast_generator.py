@@ -16,7 +16,13 @@ from editorial_contract import (
     preparer_contexte_editorial,
     verifier_references_sources,
 )
-from resume_generator import MODEL, generer_synthese_globale, get_client
+from resume_generator import (
+    MODEL,
+    appeler_gemini_avec_retry,
+    generer_synthese_globale,
+    get_client,
+)
+from ai_fallback import executer_generation_structuree
 
 
 def _episode_depuis_reponse(response: Any) -> EpisodePodcast:
@@ -49,7 +55,7 @@ def generer_podcast(
     articles_publics: list[Mapping[str, Any]] | None,
     fiches_editoriales: Mapping[str, Any] | None = None,
     domaine: str | None = None,
-    duree_cible_minutes: float = 12,
+    duree_cible_minutes: float = 3,
     debit_mots_par_minute: int = 145,
 ) -> EpisodePodcast:
     """Produit un unique épisode complet, validé et prêt pour un module audio.
@@ -101,17 +107,12 @@ Articles et fiches :
 Catalogue de sources autorisées :
 {json.dumps([source.model_dump() for source in catalogue], ensure_ascii=False)}
 """
-    client = get_client()
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=EpisodePodcast,
-            temperature=0.45,
-        ),
+    episode, meta = executer_generation_structuree(
+        prompt=prompt,
+        schema=EpisodePodcast,
+        system_instruction=None,
+        temperature=0.45,
     )
-    episode = _episode_depuis_reponse(response)
     _valider_references_episode(episode, catalogue)
 
     # Ne jamais publier une URL/titre que le modèle aurait fabriqué : le catalogue est canonique.
@@ -126,7 +127,8 @@ Catalogue de sources autorisées :
 def generer_audio_podcast(
     episode: EpisodePodcast,
     fichier_sortie: Path | str = Path("output/podcast.mp3"),
+    autoriser_secours: bool = True,
 ) -> Path:
-    """Génère l'audio du podcast via le moteur Kokoro-82M."""
+    """Génère l'audio du podcast via le moteur Kokoro-82M avec moteur de secours."""
     from kokoro_tts import generer_audio_podcast as _kokoro_generer
-    return _kokoro_generer(episode, Path(fichier_sortie))
+    return _kokoro_generer(episode, Path(fichier_sortie), autoriser_secours=autoriser_secours)

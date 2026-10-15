@@ -168,7 +168,7 @@ def executer_veille(config_path: str = "config.json", limite: int = 15) -> Dict[
 def executer_podcast(
     config_path: str = "config.json",
     limite: int = 15,
-    duree_minutes: float = 12.0,
+    duree_minutes: float = 3.0,
 ) -> Dict[str, Any]:
     """Exécute la génération complète du podcast en s'appuyant sur le pipeline réel."""
     from pipeline import run_pipeline

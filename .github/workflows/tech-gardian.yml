@@ -25,7 +25,7 @@ on:
       duree:
         description: "Durée cible du podcast en minutes (3 à 20)"
         required: false
-        default: "12"
+        default: "3"
 
   # 3. Déclenchement par le Cloudflare Worker (commandes Telegram /veille et /podcast)
   repository_dispatch:
@@ -64,10 +64,16 @@ jobs:
           pip install -r requirements.txt
           pip install pyyaml
 
-      - name: Installation de ffmpeg (si audio actif)
+      - name: Cache des modèles Kokoro-82M
+        uses: actions/cache@v4
+        with:
+          path: models/
+          key: kokoro-models-v1.0
+
+      - name: Installation de ffmpeg et espeak-ng (si audio actif)
         if: vars.ENABLE_AUDIO == 'true' || vars.ENABLE_AUDIO == '1'
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg
+          sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng
 
       - name: Exécution des tests unitaires
         run: |
@@ -122,6 +128,11 @@ jobs:
           INPUT_LIMITE: ${{ inputs.limite }}
           INPUT_DUREE: ${{ inputs.duree }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          MISTRAL_MODEL: ${{ vars.MISTRAL_MODEL || 'mistral-small-latest' }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY || secrets.GROK_API_KEY }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL || 'llama-3.1-8b-instant' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -140,7 +151,7 @@ jobs:
 
           chat_id = os.environ.get('PAYLOAD_CHAT_ID', '').strip()
           limite = os.environ.get('PAYLOAD_LIMITE') or os.environ.get('INPUT_LIMITE', '15')
-          duree = os.environ.get('PAYLOAD_DUREE') or os.environ.get('INPUT_DUREE', '12')
+          duree = os.environ.get('PAYLOAD_DUREE') or os.environ.get('INPUT_DUREE', '3')
           queue_id = os.environ.get('PAYLOAD_QUEUE_ID', '').strip()
           cache_key = os.environ.get('PAYLOAD_CACHE_KEY', '').strip()
 
