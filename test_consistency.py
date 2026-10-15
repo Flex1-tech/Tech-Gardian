@@ -183,6 +183,7 @@ class TestBotRunner(unittest.TestCase):
             "pdf_path": None,
             "md_path": None,
             "podcast_script_path": str(Path(__file__).resolve()),
+            "podcast_audio_path": str(Path(__file__).resolve()),
             "statuts_sources": {},
         }
 
@@ -220,22 +221,23 @@ class TestBotRunner(unittest.TestCase):
     def test_coherence_script_et_sources_ids(self):
         """Vérifie que les sources_ids du podcast généré concordent avec le catalogue canonique."""
         from pipeline import preparer_podcast, generer_podcast_episode
-        articles = [
-            {"titre": "Robot chirurgical Da Vinci", "resume": "Avancée en micro-chirurgie", "url": "https://test.fr/1"},
-            {"titre": "Exosquelette de marche", "resume": "Rééducation des membres", "url": "https://test.fr/2"},
-        ]
-        theme = {"nom": "Robotique appliquée à la santé"}
-        prepared = preparer_podcast(articles, theme, "robotique appliquée à la santé")
-        res = generer_podcast_episode(prepared)
-        self.assertIsNotNone(res)
-        ep = res["episode"]
-        catalogue_ids = {s.source_id for s in prepared["catalogue"]}
-        for seg in ep.segments:
-            for s_id in seg.sources_ids:
-                self.assertIn(s_id, catalogue_ids)
-            for rep in seg.repliques:
-                for s_id in rep.sources_ids:
+        with patch.dict("os.environ", {}, clear=True):
+            articles = [
+                {"titre": "Robot chirurgical Da Vinci", "resume": "Avancée en micro-chirurgie", "url": "https://test.fr/1"},
+                {"titre": "Exosquelette de marche", "resume": "Rééducation des membres", "url": "https://test.fr/2"},
+            ]
+            theme = {"nom": "Robotique appliquée à la santé"}
+            prepared = preparer_podcast(articles, theme, "robotique appliquée à la santé")
+            res = generer_podcast_episode(prepared)
+            self.assertIsNotNone(res)
+            ep = res["episode"]
+            catalogue_ids = {s.source_id for s in prepared["catalogue"]}
+            for seg in ep.segments:
+                for s_id in seg.sources_ids:
                     self.assertIn(s_id, catalogue_ids)
+                for rep in seg.repliques:
+                    for s_id in rep.sources_ids:
+                        self.assertIn(s_id, catalogue_ids)
 
     def test_fichiers_obsoletes_non_diffuses(self):
         """Vérifie que si un artefact n'est pas produit lors du run courant, aucun ancien fichier n'est envoyé par erreur."""
@@ -265,7 +267,7 @@ class TestMultiDestinatairesEtKV(unittest.TestCase):
 
         notifier = Notifier("TOKEN", "DEST_1")
         notifier.send = MagicMock()
-        notifier.send_document = MagicMock(side_effect=["FILE_ID_123", None])
+        notifier.send_document = MagicMock(side_effect=["FILE_ID_123", "FILE_ID_123"])
         notifier.envoyer_recapitulatif = MagicMock()
 
         kv = MagicMock(spec=CloudflareKV)
@@ -287,6 +289,35 @@ class TestMultiDestinatairesEtKV(unittest.TestCase):
         appels = notifier.send_document.call_args_list
         self.assertEqual(appels[0][0][0], fichiers["pdf"])
         self.assertEqual(appels[1][0][0], "FILE_ID_123")
+
+    def test_repli_si_file_id_rejete_par_telegram(self):
+        """Vérifie la solution de repli : si l'envoi par file_id échoue, on renvoie le fichier local."""
+        from bot_runner import diffuser_resultats, CloudflareKV
+
+        notifier = Notifier("TOKEN", "DEST_1")
+        notifier.send = MagicMock()
+        # 1er envoi: OK (renvoie file_id), 2ème envoi (via file_id): None (rejeté), 3ème envoi (repli fichier): OK
+        notifier.send_document = MagicMock(side_effect=["FILE_ID_123", None, "FILE_ID_REPLI"])
+        notifier.envoyer_recapitulatif = MagicMock()
+
+        kv = MagicMock(spec=CloudflareKV)
+        fichiers = {"pdf": Path(__file__).resolve()}
+        destinataires = ["DEST_1", "DEST_2"]
+
+        statuts = diffuser_resultats(
+            notifier=notifier,
+            destinataires=destinataires,
+            fichiers=fichiers,
+            recap_data={"nb_articles": 5, "top_articles": []},
+            kv=kv,
+        )
+
+        self.assertEqual(notifier.send_document.call_count, 3)
+        appels = notifier.send_document.call_args_list
+        self.assertEqual(appels[0][0][0], fichiers["pdf"])
+        self.assertEqual(appels[1][0][0], "FILE_ID_123")
+        self.assertEqual(appels[2][0][0], fichiers["pdf"])
+        self.assertTrue(statuts["DEST_2"])
 
 
 class TestKokoroTTS(unittest.TestCase):

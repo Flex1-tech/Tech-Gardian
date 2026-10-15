@@ -80,13 +80,13 @@ class TestAuditAvantTest(unittest.TestCase):
         self.assertEqual(cron_expr, "0 7 * * 1,4", "Le cron doit être '0 7 * * 1,4' (07:00 UTC)")
 
     def test_workflow_permissions_minimales(self):
-        """Vérifie que les permissions du workflow respectent le moindre privilège."""
+        """Vérifie que les permissions du workflow respectent le moindre privilège (contents: write pour repository_dispatch)."""
         workflow_path = self.root_dir / ".github" / "workflows" / "tech-gardian.yml"
         with open(workflow_path, "r", encoding="utf-8") as f:
             y = yaml.safe_load(f)
 
         perms = y.get("permissions", {})
-        self.assertEqual(perms, {"contents": "read"}, "Les permissions doivent être limitées à contents: read")
+        self.assertEqual(perms, {"contents": "write"}, "Les permissions doivent être contents: write pour permettre repository_dispatch")
 
     def test_repli_propre_sans_cle_gemini(self):
         """Vérifie que l'absence de GEMINI_API_KEY ne bloque pas la production du rapport."""

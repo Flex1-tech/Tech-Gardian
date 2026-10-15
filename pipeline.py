@@ -291,8 +291,10 @@ def run_pipeline(
     generer_audio: bool = False,
     progress_callback: Optional[Callable[[str, dict], None]] = None,
     duree_podcast_minutes: float = 12.0,
+    generer_podcast: bool = True,
+    generer_rapport: bool = True,
 ) -> Dict[str, Any]:
-    """Exécute le pipeline complet de Tech-Gardian avec sauvegarde des métadonnées."""
+    """Exécute le pipeline de Tech-Gardian avec sauvegarde des métadonnées."""
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     result = {
         "success": False,
@@ -360,55 +362,58 @@ def run_pipeline(
             if progress_callback:
                 progress_callback("resumes_gemini_skip", {})
 
-        # Génération des rapports PDF & Markdown
-        if progress_callback:
-            progress_callback("rapports_debut", {})
         theme_obj = config["themes"].get(theme, {})
         theme_nom = theme_obj.get("nom", "Robotique appliquée à la santé")
-        pdf_path, md_path = generer_reports(articles_pour_rapport, theme_nom)
-        result["pdf_path"] = pdf_path
-        result["md_path"] = md_path
-        if progress_callback:
-            progress_callback("rapports_fin", {"pdf": pdf_path, "md": md_path})
+
+        # Génération des rapports PDF & Markdown
+        if generer_rapport:
+            if progress_callback:
+                progress_callback("rapports_debut", {})
+            pdf_path, md_path = generer_reports(articles_pour_rapport, theme_nom)
+            result["pdf_path"] = pdf_path
+            result["md_path"] = md_path
+            if progress_callback:
+                progress_callback("rapports_fin", {"pdf": pdf_path, "md": md_path})
 
         # Préparation & génération du podcast
-        if progress_callback:
-            progress_callback("podcast_debut", {})
-        try:
-            prepared = preparer_podcast(
-                articles_pour_rapport,
-                theme=theme_obj,
-                domaine=domaine_podcast,
-                fiches_editoriales=fiches_editoriales,
-            )
-            podcast_res = generer_podcast_episode(prepared, duree_cible_minutes=duree_podcast_minutes)
-            if podcast_res and podcast_res.get("episode"):
-                ep = podcast_res["episode"]
-                result["podcast_episode"] = ep
-                result["podcast_mode"] = podcast_res.get("mode")
-                script_path = sauvegarder_podcast_script(ep)
-                result["podcast_script_path"] = str(script_path)
+        if generer_podcast:
+            if progress_callback:
+                progress_callback("podcast_debut", {})
+            try:
+                prepared = preparer_podcast(
+                    articles_pour_rapport,
+                    theme=theme_obj,
+                    domaine=domaine_podcast,
+                    fiches_editoriales=fiches_editoriales,
+                )
+                podcast_res = generer_podcast_episode(prepared, duree_cible_minutes=duree_podcast_minutes)
+                if podcast_res and podcast_res.get("episode"):
+                    ep = podcast_res["episode"]
+                    result["podcast_episode"] = ep
+                    result["podcast_mode"] = podcast_res.get("mode")
+                    script_path = sauvegarder_podcast_script(ep)
+                    result["podcast_script_path"] = str(script_path)
 
-                if generer_audio:
-                    try:
-                        from podcast_generator import generer_audio_podcast
-                        audio_path = generer_audio_podcast(ep, OUTPUT_DIR / "podcast.mp3")
-                        result["podcast_audio_path"] = str(audio_path)
-                    except Exception as err_audio:
-                        logger.warning(f"Audio Kokoro-82M indisponible : {err_audio}")
-                        result["errors"].append(f"Audio Kokoro-82M : {err_audio}")
-            else:
-                result["errors"].append("Génération de l'épisode podcast retournée vide")
-        except Exception as e:
-            logger.warning(f"Podcast non généré : {e}")
-            result["errors"].append(f"Podcast : {e}")
+                    if generer_audio:
+                        try:
+                            from podcast_generator import generer_audio_podcast
+                            audio_path = generer_audio_podcast(ep, OUTPUT_DIR / "podcast.mp3")
+                            result["podcast_audio_path"] = str(audio_path)
+                        except Exception as err_audio:
+                            logger.warning(f"Audio Kokoro-82M indisponible : {err_audio}")
+                            result["errors"].append(f"Audio Kokoro-82M : {err_audio}")
+                else:
+                    result["errors"].append("Génération de l'épisode podcast retournée vide")
+            except Exception as e:
+                logger.warning(f"Podcast non généré : {e}")
+                result["errors"].append(f"Podcast : {e}")
 
-        if progress_callback:
-            progress_callback("podcast_fin", {
-                "script": result["podcast_script_path"],
-                "audio": result["podcast_audio_path"],
-                "mode": result["podcast_mode"],
-            })
+            if progress_callback:
+                progress_callback("podcast_fin", {
+                    "script": result["podcast_script_path"],
+                    "audio": result["podcast_audio_path"],
+                    "mode": result["podcast_mode"],
+                })
 
         # Sauvegarde de meta.json
         meta_path = OUTPUT_DIR / "meta.json"

@@ -1,4 +1,5 @@
 name: Tech-Gardian Pipeline
+run-name: ${{ github.event.client_payload.cache_key || github.event_name }}
 
 on:
   # 1. Exécution automatique bimensuelle (Lundi et Jeudi à 07:00 UTC = 08:00 Bénin)
@@ -33,11 +34,11 @@ on:
       - generate_podcast
 
 concurrency:
-  group: tech-gardian
+  group: tech-gardian-${{ github.event.client_payload.cache_key || github.event.action || github.event_name }}
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-and-run:
@@ -55,13 +56,7 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Restauration du cache output/
-        uses: actions/cache@v4
-        with:
-          path: output/
-          key: output-${{ github.run_id }}
-          restore-keys: |
-            output-
+      # Démarrage avec un espace de sortie output/ propre et isolé (pas de restauration aveugle d'anciens artefacts)
 
       - name: Installation des dépendances
         run: |
@@ -123,6 +118,7 @@ jobs:
           PAYLOAD_LIMITE: ${{ github.event.client_payload.limite }}
           PAYLOAD_DUREE: ${{ github.event.client_payload.duree }}
           PAYLOAD_QUEUE_ID: ${{ github.event.client_payload.queue_id }}
+          PAYLOAD_CACHE_KEY: ${{ github.event.client_payload.cache_key }}
           INPUT_LIMITE: ${{ inputs.limite }}
           INPUT_DUREE: ${{ inputs.duree }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -146,6 +142,7 @@ jobs:
           limite = os.environ.get('PAYLOAD_LIMITE') or os.environ.get('INPUT_LIMITE', '15')
           duree = os.environ.get('PAYLOAD_DUREE') or os.environ.get('INPUT_DUREE', '12')
           queue_id = os.environ.get('PAYLOAD_QUEUE_ID', '').strip()
+          cache_key = os.environ.get('PAYLOAD_CACHE_KEY', '').strip()
 
           cmd = [sys.executable, 'bot_runner.py', '--mode', mode, '--source', source]
           if chat_id:
@@ -158,6 +155,8 @@ jobs:
               cmd.append('--force')
           if queue_id:
               cmd.extend(['--queue-id', queue_id])
+          if cache_key:
+              cmd.extend(['--cache-key', cache_key])
 
           sys.exit(subprocess.call(cmd))
           "

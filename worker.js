@@ -3,24 +3,20 @@
  *
  * Bot Telegram PUBLIC pour la veille sur la ROBOTIQUE APPLIQUÉE À LA SANTÉ.
  *
- * Fonctionnalités :
- * - Aucune liste blanche (tout utilisateur, groupe ou supergroupe autorisé).
- * - Réponses directes sans GitHub Actions pour : /start, /help, /themes, /planifier, /abonner, /desabonner.
- * - Seuls /veille et /podcast déclenchent GitHub Actions (repository_dispatch).
- * - Gestion des abonnements dans Cloudflare KV (binding SUBSCRIBERS).
- * - File d'attente robuste : chaque demande est enregistrée sous une clé individuelle
- *   `queue:<uuid>` contenant {id, chat_id, commande, limite, duree, ts, tentatives}.
- * - Anti-abus : cooldown individuel (10 min pour veille, 30 min pour podcast).
- * - Verrou global `running` posé APRÈS enregistrement de la demande en file,
- *   libéré par bot_runner.py dans un bloc finally.
- * - Sécurité webhook via header X-Telegram-Bot-Api-Secret-Token.
- *
- * SCHEMA DES CLÉS KV :
- *   sub:<chat_id>            → abonné (valeur JSON)
- *   cd:<chat_id>:<commande>  → cooldown (timestamp d'expiration)
- *   running                  → timestamp de démarrage du job courant (TTL 22 min)
- *   queue:<uuid>             → demande en attente (JSON, TTL 2h)
- *   queue_index              → tableau JSON des UUIDs en attente (ordre FIFO)
+ * ARCHITECTURE A :
+ * - Clé individuelle par demande : req:<cache_key>:<timestamp>-<uuid>
+ * - Aucun index global modifié par lecture-modification-écriture (évite les race conditions).
+ * - Cache partagé de 6 heures : result:<cache_key> stockant les file_id Telegram (PDF / MP3).
+ *   Si un résultat existe en cache, livraison instantanée sans relancer de calcul.
+ * - Verrou de calcul dédié : inflight:<cache_key> (TTL 25 min).
+ *   Permet d'isoler les calculs /veille et /podcast en parallèle tout en dédupliquant les demandes identiques.
+ * - Déduplication : si un calcul équivalent est déjà en cours, la nouvelle demande est enregistrée
+ *   et rattachée sans perdre son chat_id destinataire ni écraser les autres demandes.
+ * - Livrables stricts :
+ *   • /veille  : PDF final uniquement (+ récapitulatif Telegram). Aucun Markdown, JSON ou script.
+ *   • /podcast : MP3 final uniquement (+ court résumé texte).
+ * - Cron de récupération automatique : détecte les demandes orphelines, retente les dispatchs et
+ *   assure la distribution des livrables non encore envoyés.
  */
 
 // Source unique de synchronisation des commandes (identique à telegram_handler.COMMANDES)
@@ -57,12 +53,31 @@ const PLANIFIER_TEXT =
   "Abonne-toi avec <code>/abonner</code> pour recevoir les synthèses dès leur parution.\n" +
   "Tu peux aussi lancer <code>/veille</code> ou <code>/podcast</code> à tout moment.";
 
-// TTL de la clé running : 22 minutes (> durée max d'un job GitHub Actions = 20 min)
-const RUNNING_TTL_SEC = 1320;
-// TTL d'une entrée de file : 2 heures
-const QUEUE_TTL_SEC = 7200;
-// Nombre maximum de tentatives par demande
-const MAX_TENTATIVES = 2;
+// Configuration des durées (TTL)
+const CACHE_TTL_SEC = 21600;     // Cache partagé des résultats : 6 heures
+const INFLIGHT_TTL_SEC = 1500;   // Calcul en cours : 25 minutes
+const REQ_TTL_SEC = 86400;       // Enregistrement de demande : 24 heures
+const MAX_ATTEMPTS = 3;          // Tentatives maximales de reprise
+
+/** Génère un UUID v4 aléatoire simple. */
+function uuidv4() {
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+/** Calcule la clé canonique de cache partagé selon tous les paramètres déterminants. */
+function calculerCacheKey(commande, limite = 15, duree = 12, theme = "robotique_sante", version = "v1") {
+  if (commande === "veille" || commande === "report") {
+    return `veille:${version}:th=${theme}:lim=${limite}`;
+  }
+  if (commande === "podcast") {
+    return `podcast:${version}:th=${theme}:dur=${duree}`;
+  }
+  return `both:${version}:th=${theme}:lim=${limite}:dur=${duree}`;
+}
 
 function genererTexteAide() {
   let texte = "<b>Commandes disponibles sur Tech-Gardian :</b>\n\n";
@@ -76,20 +91,11 @@ function genererTexteAide() {
   return texte;
 }
 
-/** Génère un UUID v4 aléatoire simple. */
-function uuidv4() {
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === "x" ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-}
-
-/** Envoie un message Telegram avec mode HTML. */
+/** Envoie un message texte Telegram avec mise en forme HTML. */
 async function repondre(env, chatId, texte) {
-  if (!env.TELEGRAM_BOT_TOKEN) return;
+  if (!env.TELEGRAM_BOT_TOKEN) return false;
   try {
-    await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -99,98 +105,366 @@ async function repondre(env, chatId, texte) {
         disable_web_page_preview: true,
       }),
     });
+    return res.ok;
   } catch (err) {
     console.error("Erreur sendMessage :", err);
+    return false;
   }
 }
 
-/**
- * Enregistre une demande dans la file KV FIFO.
- * Chaque demande a un identifiant unique et stocke toutes ses métadonnées.
- * @returns {string} L'identifiant UUID de la demande créée.
- */
-async function enregistrerDemande(kv, chatId, commande, limite, duree) {
-  const id = uuidv4();
-  const demande = {
-    id,
-    chat_id: String(chatId),
-    commande,
-    limite,
-    duree,
-    ts: Date.now(),
-    tentatives: 0,
-  };
-
-  // 1. Écrire l'entrée individuelle de la demande
-  await kv.put(`queue:${id}`, JSON.stringify(demande), { expirationTtl: QUEUE_TTL_SEC });
-
-  // 2. Ajouter à l'index FIFO
-  let index = [];
-  const indexRaw = await kv.get("queue_index");
-  if (indexRaw) {
-    try {
-      index = JSON.parse(indexRaw);
-    } catch (_) {
-      index = [];
-    }
-  }
-  index.push(id);
-  await kv.put("queue_index", JSON.stringify(index), { expirationTtl: QUEUE_TTL_SEC });
-
-  return id;
-}
-
-/**
- * Déclenche un dispatch GitHub pour la première demande de la file.
- * @returns {boolean} true si le dispatch a réussi.
- */
-async function declencher_prochaine_demande(env, demande) {
-  if (!env.GITHUB_TOKEN || !env.GITHUB_REPOSITORY) {
-    console.error("Configuration GitHub manquante");
-    return false;
-  }
-
-  const eventType = WORKFLOW_EVENTS[demande.commande];
-  if (!eventType) {
-    console.error("Commande inconnue dans la file :", demande.commande);
-    return false;
-  }
-
-  const ghResponse = await fetch(
-    `https://api.github.com/repos/${env.GITHUB_REPOSITORY}/dispatches`,
-    {
+/** Envoie un document (PDF) Telegram via file_id. */
+async function envoyerDocument(env, chatId, fileId, caption = "") {
+  if (!env.TELEGRAM_BOT_TOKEN || !fileId) return false;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendDocument`, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-        Accept: "application/vnd.github+json",
-        "User-Agent": "tech-gardian-worker",
-        "Content-Type": "application/json",
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        event_type: eventType,
-        client_payload: {
-          chat_id: demande.chat_id,
-          command: demande.commande,
-          limite: demande.limite,
-          duree: demande.duree,
-          queue_id: demande.id,
-        },
+        chat_id: chatId,
+        document: fileId,
+        caption: caption.slice(0, 1024),
+        parse_mode: "HTML",
       }),
-    }
-  );
+    });
+    return res.ok;
+  } catch (err) {
+    console.error("Erreur sendDocument :", err);
+    return false;
+  }
+}
 
-  return ghResponse.ok;
+/** Envoie un audio (MP3) Telegram via file_id. */
+async function envoyerAudio(env, chatId, fileId, caption = "") {
+  if (!env.TELEGRAM_BOT_TOKEN || !fileId) return false;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendAudio`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        audio: fileId,
+        caption: caption.slice(0, 1024),
+        parse_mode: "HTML",
+        title: "Veille Robotique & Santé",
+        performer: "Tech-Gardian (Camille & Idriss)",
+      }),
+    });
+    return res.ok;
+  } catch (err) {
+    console.error("Erreur sendAudio :", err);
+    return false;
+  }
+}
+
+/**
+ * Enregistre une demande indépendante dans KV sous Architecture A.
+ * Clé : req:<cache_key>:<timestamp>-<uuid>
+ */
+async function creerDemande(kv, cacheKey, chatId, commande, limite, duree) {
+  const id = uuidv4();
+  const ts = Date.now();
+  const reqKey = `req:${cacheKey}:${ts}-${id}`;
+  const payload = {
+    id,
+    cache_key: cacheKey,
+    type: commande,
+    params: { limite, duree },
+    chat_id: String(chatId),
+    status: "queued",
+    attempts: 0,
+    created_at: ts,
+    updated_at: ts,
+    job_id: null,
+    delivery: null,
+  };
+  await kv.put(reqKey, JSON.stringify(payload), { expirationTtl: REQ_TTL_SEC });
+  return { reqKey, payload };
+}
+
+/**
+ * Déclenche un dispatch GitHub Actions pour un calcul donné.
+ */
+async function declencherDispatch(env, commande, cacheKey, chatId, reqId, limite, duree) {
+  if (!env.GITHUB_TOKEN || !env.GITHUB_REPOSITORY) {
+    console.error("Configuration GitHub manquante (GITHUB_TOKEN ou GITHUB_REPOSITORY)");
+    return false;
+  }
+
+  const eventType = WORKFLOW_EVENTS[commande];
+  if (!eventType) {
+    console.error("Type d'événement inconnu pour la commande :", commande);
+    return false;
+  }
+
+  try {
+    const ghResponse = await fetch(
+      `https://api.github.com/repos/${env.GITHUB_REPOSITORY}/dispatches`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "tech-gardian-worker",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          event_type: eventType,
+          client_payload: {
+            chat_id: String(chatId),
+            command: commande,
+            limite: limite,
+            duree: duree,
+            cache_key: cacheKey,
+            req_id: reqId,
+          },
+        }),
+      }
+    );
+
+    return ghResponse.ok;
+  } catch (err) {
+    console.error("Erreur appel repository_dispatch GitHub :", err);
+    return false;
+  }
+}
+
+/**
+ * Vérifie auprès de l'API GitHub si un workflow correspondant exactement à la cache_key est en cours ou en attente.
+ * S'appuie sur le run-name configuré dans tech-gardian.yml qui nomme chaque run d'après client_payload.cache_key.
+ * Récupère à la fois les runs 'in_progress' et 'queued' pour ne pas relancer un calcul déjà en file d'attente GitHub.
+ */
+async function verifierRunGitHubActif(env, commande, cacheKey) {
+  if (!env.GITHUB_TOKEN || !env.GITHUB_REPOSITORY || !cacheKey) return null;
+  try {
+    // Récupérer les 20 runs les plus récents sans restreindre au seul statut in_progress (inclut queued)
+    const res = await fetch(
+      `https://api.github.com/repos/${env.GITHUB_REPOSITORY}/actions/runs?per_page=20`,
+      {
+        headers: {
+          Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "tech-gardian-worker",
+        },
+      }
+    );
+    if (!res.ok) {
+      console.warn(`API GitHub a retourné le statut HTTP ${res.status}. État indéterminé.`);
+      return null;
+    }
+    const data = await res.json();
+    const runs = data.workflow_runs || [];
+
+    return runs.some((r) => {
+      // 1. Statut actif : soit en cours d'exécution sur un runner, soit en file d'attente
+      const statutActif = r.status === "in_progress" || r.status === "queued";
+      // 2. Correspondance exacte sur la clé de cache (titrée via run-name dans le workflow)
+      const matchExact = r.display_title === cacheKey;
+      return matchExact && statutActif;
+    });
+  } catch (err) {
+    console.warn("Impossible de vérifier l'état des runs GitHub (erreur réseau) :", err);
+    return null;
+  }
+}
+
+/**
+ * Tâche de récupération automatique des demandes orphelines ou échouées.
+ * Détecte les demandes non livrées, les calculs bloqués et les résultats prêts.
+ * Protégée contre les exécutions concurrentes du cron via un bail dédié.
+ */
+async function recupererDemandesOrphelines(env) {
+  if (!env.SUBSCRIBERS) return { traitees: 0, relancees: 0, livrees: 0 };
+
+  // Verrou d'exclusion mutuelle entre deux exécutions concurrentes du cron (TTL 5 min)
+  const cronLockKey = "lock:cron_recovering";
+  const cronLock = await env.SUBSCRIBERS.get(cronLockKey);
+  if (cronLock) {
+    console.log("Un cron de récupération est déjà en cours d'exécution. Fin anticipée.");
+    return { statut: "ignore", raison: "cron_deja_actif" };
+  }
+  await env.SUBSCRIBERS.put(cronLockKey, String(Date.now()), { expirationTtl: 300 });
+
+  let traitees = 0;
+  let relancees = 0;
+  let livrees = 0;
+
+  try {
+    const liste = await env.SUBSCRIBERS.list({ prefix: "req:" });
+    const cles = liste.keys || [];
+
+    for (const cleObj of cles) {
+      traitees++;
+      const cle = cleObj.name;
+      const raw = await env.SUBSCRIBERS.get(cle);
+      if (!raw) continue;
+
+      let dem;
+      try {
+        dem = JSON.parse(raw);
+      } catch (_) {
+        continue;
+      }
+
+      // Demandes déjà finalisées : aucune action
+      if (dem.status === "completed" || dem.status === "failed") {
+        continue;
+      }
+
+      const cacheKey = dem.cache_key;
+      const chatId = dem.chat_id;
+
+      // 1. Vérifier si le résultat est devenu disponible dans result:<cache_key>
+      const rawCache = await env.SUBSCRIBERS.get(`result:${cacheKey}`);
+      if (rawCache) {
+        try {
+          const resCache = JSON.parse(rawCache);
+          let okLivraison = false;
+          if (dem.type === "veille" && resCache.pdf_file_id) {
+            okLivraison = await envoyerDocument(
+              env,
+              chatId,
+              resCache.pdf_file_id,
+              "📄 <b>Rapport PDF (récupération) : Robotique appliquée à la santé</b>"
+            );
+          } else if (dem.type === "podcast" && resCache.audio_file_id) {
+            okLivraison = await envoyerAudio(
+              env,
+              chatId,
+              resCache.audio_file_id,
+              "🎧 <b>Podcast (récupération) : Robotique appliquée à la santé</b>"
+            );
+          }
+
+          if (okLivraison) {
+            dem.status = "completed";
+            dem.updated_at = Date.now();
+            dem.delivery = { ts: Date.now(), mode: "recovery_cached" };
+            await env.SUBSCRIBERS.put(cle, JSON.stringify(dem), { expirationTtl: REQ_TTL_SEC });
+            livrees++;
+            continue;
+          }
+        } catch (e) {
+          console.error("Erreur traitement cache en récupération :", e);
+        }
+      }
+
+      // 2. Vérifier les demandes en attente, en cours ou ayant échoué au dispatch
+      const ageMin = (Date.now() - (dem.created_at || Date.now())) / 60000;
+      const statutsEligibles = ["queued", "running", "dispatch_failed"];
+
+      if (ageMin > 10 && statutsEligibles.includes(dem.status)) {
+        // Vérifier si un calcul local inflight est encore valide
+        const rawInflight = await env.SUBSCRIBERS.get(`inflight:${cacheKey}`);
+        let inflightLocalActif = false;
+        if (rawInflight) {
+          try {
+            const ifData = JSON.parse(rawInflight);
+            if ((Date.now() - (ifData.ts || 0)) / 1000 < INFLIGHT_TTL_SEC) {
+              inflightLocalActif = true;
+            }
+          } catch (_) {}
+        }
+
+        // Vérifier si un runner GitHub Actions est encore réellement actif pour ce calcul
+        const runnerGitHubActif = await verifierRunGitHubActif(env, dem.type, cacheKey);
+
+        if (runnerGitHubActif === true) {
+          // Le job tourne encore sur GitHub : prolonger le bail inflight et NE PAS relancer
+          console.log(`Job GitHub actif détecté pour ${cacheKey} : prolongation du bail inflight.`);
+          await env.SUBSCRIBERS.put(
+            `inflight:${cacheKey}`,
+            JSON.stringify({ job_id: dem.id, ts: Date.now(), source: "lease_extended" }),
+            { expirationTtl: INFLIGHT_TTL_SEC }
+          );
+          continue;
+        }
+
+        if (runnerGitHubActif === null && ageMin < 25) {
+          // État indéterminé (erreur réseau GitHub / token) : temporisation de sécurité pour ne pas relancer en double
+          console.warn(`État GitHub indéterminé pour ${cacheKey} : temporisation sécurisée (âge: ${Math.round(ageMin)} min).`);
+          continue;
+        }
+
+        // Si aucun runner n'est actif et aucun inflight local valide : relance bornée
+        if (!inflightLocalActif && dem.attempts < MAX_ATTEMPTS) {
+          dem.attempts = (dem.attempts || 0) + 1;
+          dem.updated_at = Date.now();
+          dem.status = "queued";
+
+          await env.SUBSCRIBERS.put(
+            `inflight:${cacheKey}`,
+            JSON.stringify({ job_id: dem.id, ts: Date.now() }),
+            { expirationTtl: INFLIGHT_TTL_SEC }
+          );
+
+          const ok = await declencherDispatch(
+            env,
+            dem.type,
+            cacheKey,
+            chatId,
+            dem.id,
+            dem.params?.limite || 15,
+            dem.params?.duree || 12
+          );
+
+          if (ok) {
+            dem.status = "running";
+            relancees++;
+          } else {
+            dem.status = "dispatch_failed";
+          }
+          await env.SUBSCRIBERS.put(cle, JSON.stringify(dem), { expirationTtl: REQ_TTL_SEC });
+
+        } else if (dem.attempts >= MAX_ATTEMPTS) {
+          // Nombre maximal de tentatives atteint : marquage définitif en échec
+          dem.status = "failed";
+          dem.updated_at = Date.now();
+          await env.SUBSCRIBERS.put(cle, JSON.stringify(dem), { expirationTtl: REQ_TTL_SEC });
+          await repondre(
+            env,
+            chatId,
+            "❌ <b>Délai dépassé :</b> Votre demande n'a pas pu être complétée après plusieurs tentatives. Veuillez relancer la commande ultérieurement."
+          );
+        }
+      }
+    }
+  } catch (err) {
+    console.error("Erreur récupération demandes orphelines :", err);
+  } finally {
+    // Libération du verrou du cron
+    try {
+      await env.SUBSCRIBERS.delete(cronLockKey);
+    } catch (_) {}
+  }
+
+  return { traitees, relancees, livrees };
 }
 
 export default {
-  async fetch(request, env) {
-    // Health check
+  /** Gestionnaire d'exécution planifiée (Cloudflare Cron Trigger, ex: toutes les 10 min). */
+  async scheduled(event, env, ctx) {
+    console.log("Exécution du cron de récupération automatique...");
+    const stats = await recupererDemandesOrphelines(env);
+    console.log("Récupération terminée :", stats);
+  },
+
+  /** Gestionnaire HTTP pour le Webhook Telegram et la surveillance. */
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+
+    // Endpoint de surveillance / santé
     if (request.method === "GET") {
+      if (url.pathname === "/cron/recover") {
+        const stats = await recupererDemandesOrphelines(env);
+        return Response.json({ statut: "ok", action: "recuperation", stats });
+      }
+
       return Response.json({
         statut: "ok",
         service: "tech-gardian-bot",
         theme: "robotique_sante",
         commandes: Object.keys(COMMANDES),
+        architecture: "A (cle-par-demande + cache-6h)",
       });
     }
 
@@ -198,17 +472,17 @@ export default {
       return new Response("Méthode non autorisée", { status: 405 });
     }
 
-    // Vérification du secret webhook
+    // Vérification de sécurité du jeton webhook Telegram
     const secretEntrant = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
     if (env.TELEGRAM_WEBHOOK_SECRET && secretEntrant !== env.TELEGRAM_WEBHOOK_SECRET) {
       return new Response("Accès non autorisé", { status: 401 });
     }
 
-    // Toujours renvoyer 200 à Telegram pour éviter les renvois en boucle
+    // Toujours renvoyer 200 à Telegram pour accuser réception
     try {
       const update = await request.json();
 
-      // 1. Gestion des événements de statut du bot dans un chat (my_chat_member)
+      // 1. Événements d'adhésion / exclusion du bot (my_chat_member)
       if (update.my_chat_member) {
         const mcm = update.my_chat_member;
         const newStatus = mcm.new_chat_member?.status;
@@ -217,7 +491,7 @@ export default {
           if (env.SUBSCRIBERS) {
             await env.SUBSCRIBERS.delete(`sub:${String(chatId)}`);
             await env.SUBSCRIBERS.delete(String(chatId));
-            console.log(`Bot bloqué/retiré du chat ${chatId} : désabonnement automatique.`);
+            console.log(`Bot bloqué ou retiré du chat ${chatId} : désabonnement.`);
           }
         }
         return Response.json({ ok: true });
@@ -234,12 +508,12 @@ export default {
       const commandeBrute = tokens[0].split("@")[0].toLowerCase().replace(/^\//, "");
       const argumentStr = tokens[1];
 
-      // Ignorer les messages simples qui ne sont pas des commandes
+      // Ignorer les messages simples sans commande
       if (!texteComplet.startsWith("/")) {
         return Response.json({ ok: true });
       }
 
-      // 2. Traitement des commandes directes (sans GitHub Actions)
+      // 2. Commandes directes sans calcul lourd
       if (commandeBrute === "start") {
         const welcome =
           "<b>Bienvenue sur Tech-Gardian</b> 🤖🏥\n\n" +
@@ -295,7 +569,7 @@ export default {
         return Response.json({ ok: true });
       }
 
-      // Seules les commandes /veille et /podcast continuent
+      // Seules les commandes /veille et /podcast continuent vers le pipeline
       const eventType = WORKFLOW_EVENTS[commandeBrute];
       if (!eventType) {
         await repondre(
@@ -306,7 +580,7 @@ export default {
         return Response.json({ ok: true });
       }
 
-      // 3. Validation des arguments
+      // 3. Validation et bornage des paramètres
       let limite = 15;
       let duree = 12;
 
@@ -325,136 +599,161 @@ export default {
       }
 
       if (!env.SUBSCRIBERS) {
-        // KV non configuré : dispatch direct sans file
-        const dispatched = await declencher_prochaine_demande(env, {
-          id: uuidv4(),
-          chat_id: String(chatId),
-          commande: commandeBrute,
-          limite,
-          duree,
-          tentatives: 0,
-        });
+        // Mode secours direct si KV non configuré
+        const dispatched = await declencherDispatch(env, commandeBrute, "direct", chatId, uuidv4(), limite, duree);
         if (dispatched) {
-          await repondre(env, chatId, "⏳ Traitement en cours, tu recevras le résultat ici.");
+          await repondre(env, chatId, "⏳ Traitement en cours sur les serveurs, tu recevras le résultat ici.");
         } else {
           await repondre(env, chatId, "❌ Erreur lors du lancement du traitement. Merci de réessayer.");
         }
         return Response.json({ ok: true });
       }
 
-      // 4. Anti-Abus : Cooldown individuel dans KV
-      const cleCooldown = `cd:${chatId}:${commandeBrute}`;
-      const cooldownActif = await env.SUBSCRIBERS.get(cleCooldown);
-      if (cooldownActif) {
-        const expiration = parseInt(cooldownActif, 10);
-        const secondesRestantes = Math.max(1, Math.round((expiration - Date.now()) / 1000));
-        const minutes = Math.ceil(secondesRestantes / 60);
-        await repondre(
-          env,
-          chatId,
-          `⏳ <b>Commande en pause :</b> Merci de patienter encore ~${minutes} min avant de relancer <code>/${commandeBrute}</code>.`
-        );
-        return Response.json({ ok: true });
+      // 4. Clé de cache partagée unique déterminée par les paramètres complets
+      const cacheKey = calculerCacheKey(commandeBrute, limite, duree);
+
+      // 5. VÉRIFICATION DU CACHE PARTAGÉ (< 6 HEURES)
+      const rawCache = await env.SUBSCRIBERS.get(`result:${cacheKey}`);
+      if (rawCache) {
+        try {
+          const resCache = JSON.parse(rawCache);
+          const ageSec = (Date.now() - (resCache.generated_at || 0)) / 1000;
+          if (ageSec < CACHE_TTL_SEC) {
+            let livreDirect = false;
+
+            if (commandeBrute === "veille" && resCache.pdf_file_id) {
+              livreDirect = await envoyerDocument(
+                env,
+                chatId,
+                resCache.pdf_file_id,
+                "📄 <b>Rapport PDF : Robotique appliquée à la santé</b>\n<i>(Résultat récent disponible immédiatement)</i>"
+              );
+            } else if (commandeBrute === "podcast" && resCache.audio_file_id) {
+              livreDirect = await envoyerAudio(
+                env,
+                chatId,
+                resCache.audio_file_id,
+                "🎧 <b>Podcast : Robotique appliquée à la santé</b>\n<i>(Résultat récent disponible immédiatement)</i>"
+              );
+            }
+
+            if (livreDirect) {
+              // Enregistrer la demande comme complétée immédiatement
+              const reqId = uuidv4();
+              await env.SUBSCRIBERS.put(
+                `req:${cacheKey}:${Date.now()}-${reqId}`,
+                JSON.stringify({
+                  id: reqId,
+                  cache_key: cacheKey,
+                  type: commandeBrute,
+                  params: { limite, duree },
+                  chat_id: String(chatId),
+                  status: "completed",
+                  attempts: 1,
+                  created_at: Date.now(),
+                  updated_at: Date.now(),
+                  delivery: { cached: true, ts: Date.now() },
+                }),
+                { expirationTtl: REQ_TTL_SEC }
+              );
+
+              return Response.json({ ok: true });
+            }
+          }
+        } catch (e) {
+          console.warn("Lecture du cache KV échouée, relance normale :", e);
+        }
       }
 
-      // 5. Enregistrement de la demande dans la file AVANT toute autre opération.
-      //    Même si le job est déjà en cours, la demande est persistée avec un ID unique.
-      const demandeId = await enregistrerDemande(
+      // 6. ENREGISTREMENT DE LA DEMANDE INDÉPENDANTE (Architecture A)
+      const { reqKey, payload: demande } = await creerDemande(
         env.SUBSCRIBERS,
+        cacheKey,
         chatId,
         commandeBrute,
         limite,
         duree
       );
 
-      // Poser le cooldown immédiatement après enregistrement
-      const ttlCooldown = commandeBrute === "veille" ? 600 : 1800;
+      // 7. VÉRIFICATION DU CALCUL EN COURS (inflight:<cache_key>)
+      const rawInflight = await env.SUBSCRIBERS.get(`inflight:${cacheKey}`);
+      let inflightActif = false;
+      if (rawInflight) {
+        try {
+          const ifData = JSON.parse(rawInflight);
+          const ageSec = (Date.now() - (ifData.ts || 0)) / 1000;
+          if (ageSec < INFLIGHT_TTL_SEC) {
+            inflightActif = true;
+          } else {
+            // Verrou expiré : suppression propre
+            await env.SUBSCRIBERS.delete(`inflight:${cacheKey}`);
+          }
+        } catch (_) {
+          await env.SUBSCRIBERS.delete(`inflight:${cacheKey}`);
+        }
+      }
+
+      if (inflightActif) {
+        // Demande rattachée au calcul en cours : pas de double lancement de job
+        await repondre(
+          env,
+          chatId,
+          `⏳ <b>Calcul déjà en cours :</b> Un traitement équivalent pour <code>/${commandeBrute}</code> est actif.\n` +
+          "Ta demande a été rattachée et tu recevras ton livrable dès la fin de la génération !"
+        );
+        return Response.json({ ok: true });
+      }
+
+      // 8. AUCUN CALCUL EN COURS : POSER INFLIGHT ET DÉCLENCHER GITHUB ACTIONS
       await env.SUBSCRIBERS.put(
-        cleCooldown,
-        String(Date.now() + ttlCooldown * 1000),
-        { expirationTtl: ttlCooldown }
+        `inflight:${cacheKey}`,
+        JSON.stringify({
+          job_id: demande.id,
+          ts: Date.now(),
+        }),
+        { expirationTtl: INFLIGHT_TTL_SEC }
       );
 
-      // 6. Vérifier si un job est déjà actif (avec détection de verrou expiré/obsolète)
-      let runningActif = false;
-      const runningRaw = await env.SUBSCRIBERS.get("running");
-      if (runningRaw) {
-        try {
-          const runningData = JSON.parse(runningRaw);
-          const ageSec = (Date.now() - (runningData.ts || 0)) / 1000;
-          if (ageSec < RUNNING_TTL_SEC) {
-            runningActif = true;
-          } else {
-            // Verrou obsolète non encore purgé par Cloudflare KV
-            await env.SUBSCRIBERS.delete("running");
-          }
-        } catch (_) {
-          const ts = parseInt(runningRaw, 10);
-          if (!isNaN(ts) && (Date.now() - ts) / 1000 < RUNNING_TTL_SEC) {
-            runningActif = true;
-          } else {
-            await env.SUBSCRIBERS.delete("running");
-          }
-        }
-      }
-
-      if (runningActif) {
-        // La demande est en file — elle sera traitée après le job courant.
-        await repondre(
-          env,
-          chatId,
-          "⏳ <b>Un traitement est déjà en cours d'exécution.</b>\nTa demande a été enregistrée et sera traitée dès la fin du traitement actuel !"
-        );
-        return Response.json({ ok: true });
-      }
-
-      // 7. Pas de job actif : poser le verrou et déclencher GitHub Actions
-      //    On retire la demande de l'index (elle est maintenant "dispatched")
-      await env.SUBSCRIBERS.put("running", JSON.stringify({
-        queue_id: demandeId,
-        ts: Date.now(),
-      }), { expirationTtl: RUNNING_TTL_SEC });
-
-      // Retirer de l'index de file (on traite cette demande maintenant)
-      let index = [];
-      const indexRaw = await env.SUBSCRIBERS.get("queue_index");
-      if (indexRaw) {
-        try {
-          index = JSON.parse(indexRaw);
-        } catch (_) {
-          index = [];
-        }
-      }
-      const nouvelIndex = index.filter((id) => id !== demandeId);
-      if (nouvelIndex.length > 0) {
-        await env.SUBSCRIBERS.put("queue_index", JSON.stringify(nouvelIndex), { expirationTtl: QUEUE_TTL_SEC });
-      } else {
-        await env.SUBSCRIBERS.delete("queue_index");
-      }
-
-      const demande = {
-        id: demandeId,
-        chat_id: String(chatId),
-        commande: commandeBrute,
+      const dispatched = await declencherDispatch(
+        env,
+        commandeBrute,
+        cacheKey,
+        chatId,
+        demande.id,
         limite,
-        duree,
-        tentatives: 0,
-      };
+        duree
+      );
 
-      const dispatched = await declencher_prochaine_demande(env, demande);
       if (!dispatched) {
-        // Échec du dispatch : libérer le verrou et supprimer l'entrée de file
-        await env.SUBSCRIBERS.delete("running");
-        await env.SUBSCRIBERS.delete(`queue:${demandeId}`);
+        // En cas d'échec de dispatch, libérer le verrou et marquer l'état
+        await env.SUBSCRIBERS.delete(`inflight:${cacheKey}`);
+        demande.status = "dispatch_failed";
+        demande.updated_at = Date.now();
+        await env.SUBSCRIBERS.put(reqKey, JSON.stringify(demande), { expirationTtl: REQ_TTL_SEC });
+
         await repondre(
           env,
           chatId,
-          "❌ Erreur lors du lancement du traitement sur les serveurs. Merci de réessayer dans un instant."
+          "⚠️ <b>Lancement différé :</b> Les serveurs de traitement sont temporairement occupés.\n" +
+          "Ta demande reste enregistrée et sera reprise automatiquement dès qu'un créneau se libère."
         );
         return Response.json({ ok: true });
       }
 
-      await repondre(env, chatId, "⏳ Traitement en cours, tu recevras le résultat ici.");
+      // Succès du dispatch : mise à jour de l'état
+      demande.status = "running";
+      demande.attempts = 1;
+      demande.updated_at = Date.now();
+      await env.SUBSCRIBERS.put(reqKey, JSON.stringify(demande), { expirationTtl: REQ_TTL_SEC });
+
+      const detail = commandeBrute === "veille" ? `rapport PDF (${limite} articles)` : `podcast audio MP3 (~${duree} min)`;
+      await repondre(
+        env,
+        chatId,
+        `⏳ <b>Traitement lancé :</b> Génération de votre ${detail} en cours.\n` +
+        "Vous recevrez votre fichier directement ici dès sa finalisation !"
+      );
+
       return Response.json({ ok: true });
 
     } catch (err) {
