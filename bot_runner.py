@@ -48,16 +48,36 @@ OUTPUT_DIR = Path("output")
 
 
 # ==============================================================================
-# GESTION CLOUDFLARE KV (ABONNÉS, LOCK RUNNING, WAITING)
+# GESTION CLOUDFLARE KV (ABONNÉS, VERROU, FILE DE DEMANDES ROBUSTE)
 # ==============================================================================
 
+# TTL du verrou running : 22 min (> durée max job GitHub Actions)
+RUNNING_TTL_SEC = 1320
+# TTL d'une entrée de file d'attente : 2 heures
+QUEUE_TTL_SEC = 7200
+# Nombre maximum de tentatives par demande
+MAX_TENTATIVES = 2
+# URL de déclenchement GitHub Actions
+GITHUB_API_URL = "https://api.github.com"
+
+
 class CloudflareKV:
-    """Gestionnaire de persistance KV via l'API REST Cloudflare."""
+    """Gestionnaire de persistance KV via l'API REST Cloudflare.
+
+    Schéma des clés utilisées :
+      sub:<chat_id>            → abonné JSON
+      cd:<chat_id>:<commande>  → cooldown (timestamp d'expiration)
+      running                  → JSON {queue_id, ts} du job actif (TTL 22 min)
+      queue:<uuid>             → demande JSON {id, chat_id, commande, limite, duree, ts, tentatives}
+      queue_index              → tableau JSON FIFO des UUIDs en attente
+    """
 
     def __init__(self):
         self.account_id = os.getenv("CF_ACCOUNT_ID")
         self.namespace_id = os.getenv("CF_KV_NAMESPACE_ID")
         self.api_token = os.getenv("CF_API_TOKEN")
+        self.github_token = os.getenv("GITHUB_TOKEN")
+        self.github_repository = os.getenv("GITHUB_REPOSITORY", "Flex1-tech/Tech-Gardian")
 
     @property
     def est_configure(self) -> bool:
@@ -114,12 +134,11 @@ class CloudflareKV:
             return False
 
     def lister_abonnes(self) -> List[str]:
-        """Récupère la liste de tous les chat_ids abonnés."""
+        """Récupère la liste de tous les chat_ids abonnés (clés sub:<chat_id>)."""
         if not self.est_configure:
             return []
         abonnes = []
         try:
-            # Les abonnés sont stockés avec le préfixe "sub:" ou directement leur chat_id
             url = f"{self.base_url}/keys"
             cursor = ""
             while True:
@@ -134,9 +153,7 @@ class CloudflareKV:
                 for k in keys:
                     nom = k.get("name", "")
                     if nom.startswith("sub:"):
-                        abonnes.append(nom.replace("sub:", ""))
-                    elif nom.isdigit() or (nom.startswith("-") and nom[1:].isdigit()):
-                        abonnes.append(nom)
+                        abonnes.append(nom[4:])
                 cursor = data.get("result_info", {}).get("cursor")
                 if not cursor:
                     break
@@ -149,21 +166,172 @@ class CloudflareKV:
         self.supprimer_cle(f"sub:{chat_id}")
         return self.supprimer_cle(str(chat_id))
 
-    def consommer_file_attente(self) -> List[str]:
-        """Récupère la liste des chats en attente et vide la clé 'waiting'."""
-        val = self.lire_cle("waiting")
-        if not val:
-            return []
-        self.supprimer_cle("waiting")
+    # ------------------------------------------------------------------
+    # FILE DE DEMANDES ROBUSTE (queue:<uuid> + queue_index)
+    # ------------------------------------------------------------------
+
+    def lire_prochaine_demande_file(self) -> Optional[Dict[str, Any]]:
+        """Lit et retire la prochaine demande de la file FIFO.
+
+        Retourne un dict {id, chat_id, commande, limite, duree, ts, tentatives}
+        ou None si la file est vide ou toutes les entrées sont invalides.
+        """
+        if not self.est_configure:
+            return None
         try:
-            chats = json.loads(val)
-            return [str(c) for c in chats if c]
+            index_raw = self.lire_cle("queue_index")
+            if not index_raw:
+                return None
+            index: list = json.loads(index_raw)
         except Exception:
-            return []
+            return None
+
+        while index:
+            queue_id = index.pop(0)
+            # Mettre à jour l'index avant de lire la demande (robustesse)
+            if index:
+                self.ecrire_cle("queue_index", json.dumps(index), ttl_secondes=QUEUE_TTL_SEC)
+            else:
+                self.supprimer_cle("queue_index")
+
+            demande_raw = self.lire_cle(f"queue:{queue_id}")
+            if not demande_raw:
+                # Entrée expirée ou supprimée — on passe à la suivante
+                logger.warning(f"Demande {queue_id} introuvable en KV (expirée ?), ignorée.")
+                continue
+
+            try:
+                demande: Dict[str, Any] = json.loads(demande_raw)
+            except Exception:
+                self.supprimer_cle(f"queue:{queue_id}")
+                continue
+
+            tentatives = int(demande.get("tentatives", 0))
+            if tentatives >= MAX_TENTATIVES:
+                logger.warning(f"Demande {queue_id} dépassé MAX_TENTATIVES={MAX_TENTATIVES}, abandonnée.")
+                self.supprimer_cle(f"queue:{queue_id}")
+                continue
+
+            return demande
+
+        return None
+
+    def supprimer_demande_file(self, queue_id: str) -> None:
+        """Supprime définitivement une demande traitée ou abandonnée."""
+        self.supprimer_cle(f"queue:{queue_id}")
+
+    def incrementer_tentatives(self, queue_id: str) -> int:
+        """Incrémente le compteur de tentatives d'une demande et la remet en tête de file.
+
+        Retourne le nouveau nombre de tentatives (-1 si MAX atteint → demande supprimée).
+        """
+        demande_raw = self.lire_cle(f"queue:{queue_id}")
+        if not demande_raw:
+            return -1
+        try:
+            demande: Dict[str, Any] = json.loads(demande_raw)
+        except Exception:
+            self.supprimer_cle(f"queue:{queue_id}")
+            return -1
+
+        demande["tentatives"] = int(demande.get("tentatives", 0)) + 1
+        if demande["tentatives"] >= MAX_TENTATIVES:
+            self.supprimer_cle(f"queue:{queue_id}")
+            return -1
+
+        # Remettre en tête de file pour la prochaine exécution
+        self.ecrire_cle(f"queue:{queue_id}", json.dumps(demande), ttl_secondes=QUEUE_TTL_SEC)
+        try:
+            index_raw = self.lire_cle("queue_index")
+            index = json.loads(index_raw) if index_raw else []
+        except Exception:
+            index = []
+        if queue_id not in index:
+            index.insert(0, queue_id)  # Tête de file
+        self.ecrire_cle("queue_index", json.dumps(index), ttl_secondes=QUEUE_TTL_SEC)
+        return demande["tentatives"]
+
+    def declencher_dispatch_github(self, demande: Dict[str, Any]) -> bool:
+        """Envoie un repository_dispatch GitHub pour la demande donnée.
+
+        Retourne True si le dispatch a été accepté (HTTP 204).
+        """
+        if not self.github_token:
+            logger.warning("GITHUB_TOKEN absent : impossible de déclencher la demande suivante.")
+            return False
+        event_map = {"veille": "generate_report", "podcast": "generate_podcast"}
+        event_type = event_map.get(demande.get("commande", ""))
+        if not event_type:
+            logger.warning(f"Commande inconnue dans demande file : {demande.get('commande')}")
+            return False
+        try:
+            r = requests.post(
+                f"{GITHUB_API_URL}/repos/{self.github_repository}/dispatches",
+                headers={
+                    "Authorization": f"Bearer {self.github_token}",
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": "tech-gardian-bot-runner",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "event_type": event_type,
+                    "client_payload": {
+                        "chat_id": demande.get("chat_id", ""),
+                        "command": demande.get("commande", ""),
+                        "limite": demande.get("limite", 15),
+                        "duree": demande.get("duree", 12),
+                        "queue_id": demande.get("id", ""),
+                    },
+                },
+                timeout=15,
+            )
+            if r.status_code == 204:
+                logger.info(f"Dispatch GitHub réussi pour demande {demande.get('id')} (commande={demande.get('commande')}).")
+                return True
+            logger.warning(f"Dispatch GitHub échoué : HTTP {r.status_code} — {r.text[:200]}")
+            return False
+        except Exception as e:
+            logger.warning(f"Erreur dispatch GitHub pour demande {demande.get('id')} : {e}")
+            return False
+
+    # ------------------------------------------------------------------
+    # VERROU RUNNING
+    # ------------------------------------------------------------------
 
     def liberer_verrou_running(self) -> None:
-        """Efface la clé 'running'."""
+        """Efface la clé 'running' (verrou global)."""
         self.supprimer_cle("running")
+
+    def poser_verrou_running(self, queue_id: str = "") -> bool:
+        """Pose la clé 'running' (verrou global) avec TTL."""
+        valeur = json.dumps({"queue_id": queue_id, "ts": int(time.time() * 1000)})
+        return self.ecrire_cle("running", valeur, ttl_secondes=RUNNING_TTL_SEC)
+
+    # Alias de compatibilité pour les tests existants qui appellent consommer_file_attente()
+    def consommer_file_attente(self) -> List[str]:
+        """Compatibilité ascendante : retourne les chat_ids des demandes en file.
+
+        .. deprecated::
+            Utiliser lire_prochaine_demande_file() pour le traitement complet.
+        """
+        val = self.lire_cle("queue_index")
+        if not val:
+            return []
+        try:
+            ids = json.loads(val)
+        except Exception:
+            return []
+        chats = []
+        for qid in ids:
+            d_raw = self.lire_cle(f"queue:{qid}")
+            if d_raw:
+                try:
+                    d = json.loads(d_raw)
+                    if d.get("chat_id"):
+                        chats.append(str(d["chat_id"]))
+                except Exception:
+                    pass
+        return list(dict.fromkeys(chats))
 
 
 # ==============================================================================
@@ -340,6 +508,9 @@ def diffuser_resultats(
 # ORCHESTRATION GLOBALE DU RUNNER
 # ==============================================================================
 
+WORKFLOW_EVENTS = {"veille": "generate_report", "podcast": "generate_podcast"}
+
+
 def orchestrer_run(
     mode: str = "both",
     chat_id: Optional[str] = None,
@@ -347,7 +518,9 @@ def orchestrer_run(
     duree: float = 12.0,
     source: str = "manual",
     force: bool = False,
+    queue_id: Optional[str] = None,
 ) -> int:
+    """Orchestre un run complet avec libération garantie du verrou KV dans un finally."""
     # Validation et bornage strict des paramètres
     try:
         limite = max(1, min(30, int(limite)))
@@ -367,6 +540,8 @@ def orchestrer_run(
     debut_ts = time.time()
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     chat_par_defaut = os.getenv("TELEGRAM_CHAT_ID")
+    # Le chat_principal est UNIQUEMENT celui qui a déclenché la commande.
+    # La diffusion aux abonnés est gérée séparément pour isoler les destinataires.
     chat_principal = chat_id or chat_par_defaut
 
     notifier = Notifier(token, chat_principal)
@@ -388,24 +563,64 @@ def orchestrer_run(
         source = "schedule"
         force = True
 
-    # 1. Vérification du cache (< 6h) si non forcé (réservé au rapport ou both si complet)
+    # Nettoyage de la demande en file si elle est en cours de traitement
+    # (appelé à la fin dans le finally)
+    def _nettoyer_apres_job(succes: bool) -> None:
+        """Libère le verrou, supprime la demande et déclenche la suivante."""
+        try:
+            if queue_id and kv.est_configure:
+                if succes:
+                    kv.supprimer_demande_file(queue_id)
+                    logger.info(f"Demande {queue_id} terminée avec succès, supprimée de la file.")
+                else:
+                    nb = kv.incrementer_tentatives(queue_id)
+                    if nb < 0:
+                        logger.warning(f"Demande {queue_id} abandonnée après {MAX_TENTATIVES} tentatives.")
+                    else:
+                        logger.info(f"Demande {queue_id} remise en file (tentative {nb}/{MAX_TENTATIVES}).")
+        except Exception as e:
+            logger.warning(f"Erreur nettoyage demande {queue_id} : {e}")
+
+        # Libération du verrou (toujours)
+        try:
+            kv.liberer_verrou_running()
+        except Exception as e:
+            logger.warning(f"Erreur libération verrou running : {e}")
+
+        # Déclencher la prochaine demande en file si disponible
+        if kv.est_configure and source != "schedule":
+            try:
+                prochaine = kv.lire_prochaine_demande_file()
+                if prochaine:
+                    ok = kv.declencher_dispatch_github(prochaine)
+                    if ok:
+                        kv.poser_verrou_running(prochaine.get("id", ""))
+                        logger.info(
+                            f"Prochaine demande déclenchée et verrou posé : "
+                            f"{prochaine.get('id')} ({prochaine.get('commande')}) → chat {prochaine.get('chat_id')}"
+                        )
+                    else:
+                        logger.warning(f"Échec dispatch de la prochaine demande {prochaine.get('id')}.")
+                        kv.incrementer_tentatives(prochaine["id"])
+            except Exception as e:
+                logger.warning(f"Erreur déclenchement demande suivante : {e}")
+
+    # 1. Vérification du cache (< 6h) si non forcé
     if not force and mode != "podcast":
         cache_info = verifier_cache_existant(age_max_heures=6.0)
-        # Si mode == both, le cache n'est réutilisable que s'il contient aussi le script podcast
         cache_complet = cache_info and (mode == "report" or (cache_info.get("script_path") and cache_info["script_path"].is_file()))
         if cache_complet:
             logger.info(f"Cache valide trouvé ({cache_info['age_heures']}h). Envoi direct.")
-            destinataires = [chat_principal] if chat_principal else []
-            if kv.est_configure:
-                destinataires.extend(kv.consommer_file_attente())
-            destinataires = list(dict.fromkeys(destinataires))
+            # Envoi uniquement au demandeur actuel (isolation des résultats)
+            destinataires_cache = [chat_principal] if chat_principal else []
+            destinataires_cache = list(dict.fromkeys(destinataires_cache))
 
-            fichiers = {
+            fichiers_cache = {
                 "pdf": cache_info["pdf_path"],
                 "md": cache_info["md_path"],
                 "script": cache_info["script_path"],
             }
-            recap = {
+            recap_cache = {
                 "nb_articles": cache_info["meta"].get("articles_count", 0),
                 "top_articles": [],
                 "sources_inactives": [],
@@ -414,13 +629,13 @@ def orchestrer_run(
             }
             diffuser_resultats(
                 notifier,
-                destinataires,
-                fichiers,
-                recap,
+                destinataires_cache,
+                fichiers_cache,
+                recap_cache,
                 kv,
                 mention_cache=f"Rapport déjà généré il y a {cache_info['age_heures']} h.",
             )
-            kv.liberer_verrou_running()
+            _nettoyer_apres_job(succes=True)
             return 0
 
     # 2. Callback de progression en direct (uniquement sur le chat_principal)
@@ -429,108 +644,107 @@ def orchestrer_run(
         notifier.mettre_a_jour_progression(texte)
 
     progression_cb("config", {})
+    code_retour = 0
+    succes_job = False
 
-    # 3. Exécution du pipeline
     try:
-        pipeline_res = run_pipeline(
-            limite=limite,
-            theme="robotique_sante",
-            domaine_podcast="robotique appliquée à la santé",
-            progress_callback=progression_cb,
-            duree_podcast_minutes=duree,
-            generer_audio=(mode in ("podcast", "both")),
-        )
-    except Exception as e:
-        logger.exception("Échec critique du pipeline")
-        notifier.notifier_erreur("Pipeline principal", str(e))
-        kv.liberer_verrou_running()
-        return 1
+        # 3. Exécution du pipeline
+        try:
+            pipeline_res = run_pipeline(
+                limite=limite,
+                theme="robotique_sante",
+                domaine_podcast="robotique appliquée à la santé",
+                progress_callback=progression_cb,
+                duree_podcast_minutes=duree,
+                generer_audio=(mode in ("podcast", "both")),
+            )
+        except Exception as e:
+            logger.exception("Échec critique du pipeline")
+            notifier.notifier_erreur("Pipeline principal", str(e))
+            return 1
 
-    # Vérification des résultats
-    succes_rapport = bool(pipeline_res.get("pdf_path") and Path(pipeline_res["pdf_path"]).is_file())
-    succes_podcast = bool(pipeline_res.get("podcast_script_path") and Path(pipeline_res["podcast_script_path"]).is_file())
+        # Vérification des résultats
+        succes_rapport = bool(pipeline_res.get("pdf_path") and Path(pipeline_res["pdf_path"]).is_file())
+        succes_podcast = bool(pipeline_res.get("podcast_script_path") and Path(pipeline_res["podcast_script_path"]).is_file())
 
-    if mode == "report" and not succes_rapport:
-        notifier.notifier_erreur("Génération du rapport", "Aucun PDF produit")
-        kv.liberer_verrou_running()
-        return 1
+        if mode == "report" and not succes_rapport:
+            notifier.notifier_erreur("Génération du rapport", "Aucun PDF produit")
+            return 1
 
-    if mode == "podcast" and not succes_podcast:
-        notifier.notifier_erreur("Génération du podcast", "Aucun script produit")
-        kv.liberer_verrou_running()
-        return 1
+        if mode == "podcast" and not succes_podcast:
+            notifier.notifier_erreur("Génération du podcast", "Aucun script produit")
+            return 1
 
-    if mode == "both" and not (succes_rapport or succes_podcast):
-        notifier.notifier_erreur("Veille complète", "Ni rapport ni podcast n'ont pu être générés")
-        kv.liberer_verrou_running()
-        return 1
+        if mode == "both" and not (succes_rapport or succes_podcast):
+            notifier.notifier_erreur("Veille complète", "Ni rapport ni podcast n'ont pu être générés")
+            return 1
 
-    # 4. Audio Kokoro-82M
-    audio_path = None
-    if succes_podcast:
-        if pipeline_res.get("podcast_audio_path") and Path(pipeline_res["podcast_audio_path"]).is_file():
-            audio_path = Path(pipeline_res["podcast_audio_path"])
-        else:
-            audio_path = generer_audio_si_active(Path(pipeline_res["podcast_script_path"]))
+        # 4. Audio Kokoro-82M
+        audio_path = None
+        if succes_podcast:
+            if pipeline_res.get("podcast_audio_path") and Path(pipeline_res["podcast_audio_path"]).is_file():
+                audio_path = Path(pipeline_res["podcast_audio_path"])
+            else:
+                audio_path = generer_audio_si_active(Path(pipeline_res["podcast_script_path"]))
 
-    progression_cb("envoi_debut", {})
+        progression_cb("envoi_debut", {})
 
-    # 5. Détermination de la liste des destinataires
-    destinataires: List[str] = []
-    if chat_principal:
-        destinataires.append(chat_principal)
+        # 5. Détermination stricte des destinataires :
+        #    - Le demandeur principal (chat_principal) uniquement pour cette demande individuelle.
+        #    - Les abonnés uniquement pour les exécutions planifiées (source=schedule).
+        #    - Les demandes en file sont traitées séparément (chaînage après ce job).
+        destinataires: List[str] = []
+        if chat_principal:
+            destinataires.append(chat_principal)
 
-    if kv.est_configure:
-        # Chats en attente dans la file
-        destinataires.extend(kv.consommer_file_attente())
-
-        # Si déclenchement programmé (lundi/jeudi), ajouter tous les abonnés
-        if source == "schedule":
+        if kv.est_configure and source == "schedule":
             abonnes = kv.lister_abonnes()
             logger.info(f"Diffusion programmée vers {len(abonnes)} abonnés.")
             destinataires.extend(abonnes)
 
-    # Dédoublonnage
-    destinataires = list(dict.fromkeys(d for d in destinataires if d))
+        # Dédoublonnage strict
+        destinataires = list(dict.fromkeys(d for d in destinataires if d))
 
-    # Sources inactives
-    sources_inactives = [
-        sid for sid, st in pipeline_res.get("statuts_sources", {}).items()
-        if not st.get("active") or st.get("erreur")
-    ]
+        # Sources inactives
+        sources_inactives = [
+            sid for sid, st in pipeline_res.get("statuts_sources", {}).items()
+            if not st.get("active") or st.get("erreur")
+        ]
 
-    fichiers = {}
-    if mode in ("report", "both") and succes_rapport:
-        fichiers["pdf"] = Path(pipeline_res["pdf_path"])
-        fichiers["md"] = Path(pipeline_res["md_path"])
-    if mode in ("podcast", "both") and succes_podcast:
-        fichiers["script"] = Path(pipeline_res["podcast_script_path"])
-        if audio_path:
-            fichiers["audio"] = audio_path
+        fichiers = {}
+        if mode in ("report", "both") and succes_rapport:
+            fichiers["pdf"] = Path(pipeline_res["pdf_path"])
+            fichiers["md"] = Path(pipeline_res["md_path"])
+        if mode in ("podcast", "both") and succes_podcast:
+            fichiers["script"] = Path(pipeline_res["podcast_script_path"])
+            if audio_path:
+                fichiers["audio"] = audio_path
 
-    recap_data = {
-        "nb_articles": pipeline_res.get("articles_count", 0),
-        "top_articles": pipeline_res.get("articles", [])[:3],
-        "sources_inactives": sources_inactives,
-        "duree_secondes": time.time() - debut_ts,
-        "ia_active": pipeline_res.get("ia_resumes_disponibles", False),
-    }
+        recap_data = {
+            "nb_articles": pipeline_res.get("articles_count", 0),
+            "top_articles": pipeline_res.get("articles", [])[:3],
+            "sources_inactives": sources_inactives,
+            "duree_secondes": time.time() - debut_ts,
+            "ia_active": pipeline_res.get("ia_resumes_disponibles", False),
+        }
 
-    # 6. Diffusion
-    diffuser_resultats(notifier, destinataires, fichiers, recap_data, kv)
+        # 6. Diffusion
+        diffuser_resultats(notifier, destinataires, fichiers, recap_data, kv)
+        progression_cb("termine", {})
 
-    progression_cb("termine", {})
+        # Échec partiel : rapport OK mais podcast indisponible
+        if mode == "both" and not succes_podcast and succes_rapport:
+            logger.warning("Échec partiel : rapport OK mais podcast indisponible.")
+            notifier.send("⚠️ <i>Note : Le rapport est disponible mais le podcast n'a pas pu être généré lors de cette session.</i>")
 
-    # 7. Libération du verrou KV
-    kv.liberer_verrou_running()
+        succes_job = True
+        code_retour = 0
 
-    # Si le podcast a échoué mais le rapport a réussi en mode both : échec partiel signalé, code de sortie 0
-    if mode == "both" and not succes_podcast and succes_rapport:
-        logger.warning("Échec partiel : rapport OK mais podcast indisponible.")
-        notifier.send("⚠️ <i>Note : Le rapport est disponible mais le podcast n'a pas pu être généré lors de cette session.</i>")
-        return 0
+    finally:
+        # Libération garantie du verrou + chaînage de la demande suivante
+        _nettoyer_apres_job(succes=succes_job)
 
-    return 0
+    return code_retour
 
 
 def main():
@@ -551,6 +765,7 @@ def main():
         help="Origine du déclenchement",
     )
     parser.add_argument("--force", action="store_true", help="Ignorer le cache et forcer la régénération")
+    parser.add_argument("--queue-id", type=str, default=None, help="UUID de la demande dans la file KV")
 
     args = parser.parse_args()
 
@@ -561,6 +776,7 @@ def main():
         duree=args.duree,
         source=args.source,
         force=args.force,
+        queue_id=args.queue_id,
     )
     sys.exit(code_retour)
 

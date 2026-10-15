@@ -8,10 +8,19 @@
  * - Réponses directes sans GitHub Actions pour : /start, /help, /themes, /planifier, /abonner, /desabonner.
  * - Seuls /veille et /podcast déclenchent GitHub Actions (repository_dispatch).
  * - Gestion des abonnements dans Cloudflare KV (binding SUBSCRIBERS).
- * - Détection du désabonnement automatique (événement Telegram my_chat_member quand le bot est bloqué/expulsé).
- * - Anti-abus : cooldown individuel (10 min pour veille, 30 min pour podcast) et file d'attente globale (clé running / waiting).
- * - Validation stricte des arguments (/veille [1-30], /podcast [3-20]).
+ * - File d'attente robuste : chaque demande est enregistrée sous une clé individuelle
+ *   `queue:<uuid>` contenant {id, chat_id, commande, limite, duree, ts, tentatives}.
+ * - Anti-abus : cooldown individuel (10 min pour veille, 30 min pour podcast).
+ * - Verrou global `running` posé APRÈS enregistrement de la demande en file,
+ *   libéré par bot_runner.py dans un bloc finally.
  * - Sécurité webhook via header X-Telegram-Bot-Api-Secret-Token.
+ *
+ * SCHEMA DES CLÉS KV :
+ *   sub:<chat_id>            → abonné (valeur JSON)
+ *   cd:<chat_id>:<commande>  → cooldown (timestamp d'expiration)
+ *   running                  → timestamp de démarrage du job courant (TTL 22 min)
+ *   queue:<uuid>             → demande en attente (JSON, TTL 2h)
+ *   queue_index              → tableau JSON des UUIDs en attente (ordre FIFO)
  */
 
 // Source unique de synchronisation des commandes (identique à telegram_handler.COMMANDES)
@@ -48,6 +57,13 @@ const PLANIFIER_TEXT =
   "Abonne-toi avec <code>/abonner</code> pour recevoir les synthèses dès leur parution.\n" +
   "Tu peux aussi lancer <code>/veille</code> ou <code>/podcast</code> à tout moment.";
 
+// TTL de la clé running : 22 minutes (> durée max d'un job GitHub Actions = 20 min)
+const RUNNING_TTL_SEC = 1320;
+// TTL d'une entrée de file : 2 heures
+const QUEUE_TTL_SEC = 7200;
+// Nombre maximum de tentatives par demande
+const MAX_TENTATIVES = 2;
+
 function genererTexteAide() {
   let texte = "<b>Commandes disponibles sur Tech-Gardian :</b>\n\n";
   for (const [cmd, desc] of Object.entries(COMMANDES)) {
@@ -60,7 +76,16 @@ function genererTexteAide() {
   return texte;
 }
 
-// Envoie un message Telegram avec mode HTML
+/** Génère un UUID v4 aléatoire simple. */
+function uuidv4() {
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+/** Envoie un message Telegram avec mode HTML. */
 async function repondre(env, chatId, texte) {
   if (!env.TELEGRAM_BOT_TOKEN) return;
   try {
@@ -77,6 +102,84 @@ async function repondre(env, chatId, texte) {
   } catch (err) {
     console.error("Erreur sendMessage :", err);
   }
+}
+
+/**
+ * Enregistre une demande dans la file KV FIFO.
+ * Chaque demande a un identifiant unique et stocke toutes ses métadonnées.
+ * @returns {string} L'identifiant UUID de la demande créée.
+ */
+async function enregistrerDemande(kv, chatId, commande, limite, duree) {
+  const id = uuidv4();
+  const demande = {
+    id,
+    chat_id: String(chatId),
+    commande,
+    limite,
+    duree,
+    ts: Date.now(),
+    tentatives: 0,
+  };
+
+  // 1. Écrire l'entrée individuelle de la demande
+  await kv.put(`queue:${id}`, JSON.stringify(demande), { expirationTtl: QUEUE_TTL_SEC });
+
+  // 2. Ajouter à l'index FIFO
+  let index = [];
+  const indexRaw = await kv.get("queue_index");
+  if (indexRaw) {
+    try {
+      index = JSON.parse(indexRaw);
+    } catch (_) {
+      index = [];
+    }
+  }
+  index.push(id);
+  await kv.put("queue_index", JSON.stringify(index), { expirationTtl: QUEUE_TTL_SEC });
+
+  return id;
+}
+
+/**
+ * Déclenche un dispatch GitHub pour la première demande de la file.
+ * @returns {boolean} true si le dispatch a réussi.
+ */
+async function declencher_prochaine_demande(env, demande) {
+  if (!env.GITHUB_TOKEN || !env.GITHUB_REPOSITORY) {
+    console.error("Configuration GitHub manquante");
+    return false;
+  }
+
+  const eventType = WORKFLOW_EVENTS[demande.commande];
+  if (!eventType) {
+    console.error("Commande inconnue dans la file :", demande.commande);
+    return false;
+  }
+
+  const ghResponse = await fetch(
+    `https://api.github.com/repos/${env.GITHUB_REPOSITORY}/dispatches`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "tech-gardian-worker",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        event_type: eventType,
+        client_payload: {
+          chat_id: demande.chat_id,
+          command: demande.commande,
+          limite: demande.limite,
+          duree: demande.duree,
+          queue_id: demande.id,
+        },
+      }),
+    }
+  );
+
+  return ghResponse.ok;
 }
 
 export default {
@@ -112,6 +215,7 @@ export default {
         const chatId = mcm.chat?.id;
         if (chatId && (newStatus === "kicked" || newStatus === "left")) {
           if (env.SUBSCRIBERS) {
+            await env.SUBSCRIBERS.delete(`sub:${String(chatId)}`);
             await env.SUBSCRIBERS.delete(String(chatId));
             console.log(`Bot bloqué/retiré du chat ${chatId} : désabonnement automatique.`);
           }
@@ -163,7 +267,7 @@ export default {
       if (commandeBrute === "abonner") {
         if (env.SUBSCRIBERS) {
           await env.SUBSCRIBERS.put(
-            String(chatId),
+            `sub:${String(chatId)}`,
             JSON.stringify({
               subscribed_at: new Date().toISOString(),
               chat_type: msg.chat.type || "private",
@@ -180,6 +284,7 @@ export default {
 
       if (commandeBrute === "desabonner") {
         if (env.SUBSCRIBERS) {
+          await env.SUBSCRIBERS.delete(`sub:${String(chatId)}`);
           await env.SUBSCRIBERS.delete(String(chatId));
         }
         await repondre(
@@ -219,106 +324,128 @@ export default {
         }
       }
 
-      // 4. Système Anti-Abus (Cooldown individuel dans KV)
-      if (env.SUBSCRIBERS) {
-        const cleCooldown = `cd:${chatId}:${commandeBrute}`;
-        const cooldownActif = await env.SUBSCRIBERS.get(cleCooldown);
-        if (cooldownActif) {
-          const expiration = parseInt(cooldownActif, 10);
-          const secondesRestantes = Math.max(1, Math.round((expiration - Date.now()) / 1000));
-          const minutes = Math.ceil(secondesRestantes / 60);
-          await repondre(
-            env,
-            chatId,
-            `⏳ <b>Commande en pause :</b> Merci de patienter encore ~${minutes} min avant de relancer <code>/${commandeBrute}</code>.`
-          );
-          return Response.json({ ok: true });
+      if (!env.SUBSCRIBERS) {
+        // KV non configuré : dispatch direct sans file
+        const dispatched = await declencher_prochaine_demande(env, {
+          id: uuidv4(),
+          chat_id: String(chatId),
+          commande: commandeBrute,
+          limite,
+          duree,
+          tentatives: 0,
+        });
+        if (dispatched) {
+          await repondre(env, chatId, "⏳ Traitement en cours, tu recevras le résultat ici.");
+        } else {
+          await repondre(env, chatId, "❌ Erreur lors du lancement du traitement. Merci de réessayer.");
         }
+        return Response.json({ ok: true });
       }
 
-      // 5. Gestion de la file d'attente globale (Lock "running" & queue "waiting")
-      if (env.SUBSCRIBERS) {
-        const running = await env.SUBSCRIBERS.get("running");
-        if (running) {
-          // Un traitement est déjà en cours : on ajoute l'utilisateur dans la file d'attente
-          let waitingList = [];
-          const waitingRaw = await env.SUBSCRIBERS.get("waiting");
-          if (waitingRaw) {
-            try {
-              waitingList = JSON.parse(waitingRaw);
-            } catch (e) {
-              waitingList = [];
-            }
-          }
-          if (!waitingList.includes(String(chatId))) {
-            waitingList.push(String(chatId));
-            await env.SUBSCRIBERS.put("waiting", JSON.stringify(waitingList), { expirationTtl: 1800 });
-          }
-
-          await repondre(
-            env,
-            chatId,
-            "⏳ <b>Un traitement est déjà en cours d'exécution.</b>\nTu as été ajouté à la liste d'attente et tu recevras le résultat dès qu'il sera disponible !"
-          );
-          return Response.json({ ok: true });
-        }
-      }
-
-      // Enregistrer le cooldown (10 min pour veille, 30 min pour podcast)
-      if (env.SUBSCRIBERS) {
-        const ttlSec = commandeBrute === "veille" ? 600 : 1800;
-        const cleCooldown = `cd:${chatId}:${commandeBrute}`;
-        await env.SUBSCRIBERS.put(
-          cleCooldown,
-          String(Date.now() + ttlSec * 1000),
-          { expirationTtl: ttlSec }
-        );
-        // Poser le verrou running (20 min max)
-        await env.SUBSCRIBERS.put("running", String(Date.now()), { expirationTtl: 1200 });
-      }
-
-      // 6. Déclenchement de GitHub Actions via repository_dispatch
-      if (!env.GITHUB_TOKEN || !env.GITHUB_REPOSITORY) {
-        console.error("Configuration GitHub manquante (GITHUB_TOKEN ou GITHUB_REPOSITORY)");
+      // 4. Anti-Abus : Cooldown individuel dans KV
+      const cleCooldown = `cd:${chatId}:${commandeBrute}`;
+      const cooldownActif = await env.SUBSCRIBERS.get(cleCooldown);
+      if (cooldownActif) {
+        const expiration = parseInt(cooldownActif, 10);
+        const secondesRestantes = Math.max(1, Math.round((expiration - Date.now()) / 1000));
+        const minutes = Math.ceil(secondesRestantes / 60);
         await repondre(
           env,
           chatId,
-          "⚠️ Le service de veille est momentanément indisponible (configuration serveur). Réessaie plus tard."
+          `⏳ <b>Commande en pause :</b> Merci de patienter encore ~${minutes} min avant de relancer <code>/${commandeBrute}</code>.`
         );
         return Response.json({ ok: true });
       }
 
-      const payload = {
-        chat_id: String(chatId),
-        command: commandeBrute,
-        limite: limite,
-        duree: duree,
-      };
-
-      const ghResponse = await fetch(
-        `https://api.github.com/repos/${env.GITHUB_REPOSITORY}/dispatches`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-            Accept: "application/vnd.github+json",
-            "User-Agent": "tech-gardian-worker",
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            event_type: eventType,
-            client_payload: payload,
-          }),
-        }
+      // 5. Enregistrement de la demande dans la file AVANT toute autre opération.
+      //    Même si le job est déjà en cours, la demande est persistée avec un ID unique.
+      const demandeId = await enregistrerDemande(
+        env.SUBSCRIBERS,
+        chatId,
+        commandeBrute,
+        limite,
+        duree
       );
 
-      if (!ghResponse.ok) {
-        const errTexte = await ghResponse.text();
-        console.error("Erreur GitHub Actions dispatch :", ghResponse.status, errTexte);
-        // Libérer le verrou running en cas d'erreur
-        if (env.SUBSCRIBERS) {
-          await env.SUBSCRIBERS.delete("running");
+      // Poser le cooldown immédiatement après enregistrement
+      const ttlCooldown = commandeBrute === "veille" ? 600 : 1800;
+      await env.SUBSCRIBERS.put(
+        cleCooldown,
+        String(Date.now() + ttlCooldown * 1000),
+        { expirationTtl: ttlCooldown }
+      );
+
+      // 6. Vérifier si un job est déjà actif (avec détection de verrou expiré/obsolète)
+      let runningActif = false;
+      const runningRaw = await env.SUBSCRIBERS.get("running");
+      if (runningRaw) {
+        try {
+          const runningData = JSON.parse(runningRaw);
+          const ageSec = (Date.now() - (runningData.ts || 0)) / 1000;
+          if (ageSec < RUNNING_TTL_SEC) {
+            runningActif = true;
+          } else {
+            // Verrou obsolète non encore purgé par Cloudflare KV
+            await env.SUBSCRIBERS.delete("running");
+          }
+        } catch (_) {
+          const ts = parseInt(runningRaw, 10);
+          if (!isNaN(ts) && (Date.now() - ts) / 1000 < RUNNING_TTL_SEC) {
+            runningActif = true;
+          } else {
+            await env.SUBSCRIBERS.delete("running");
+          }
         }
+      }
+
+      if (runningActif) {
+        // La demande est en file — elle sera traitée après le job courant.
+        await repondre(
+          env,
+          chatId,
+          "⏳ <b>Un traitement est déjà en cours d'exécution.</b>\nTa demande a été enregistrée et sera traitée dès la fin du traitement actuel !"
+        );
+        return Response.json({ ok: true });
+      }
+
+      // 7. Pas de job actif : poser le verrou et déclencher GitHub Actions
+      //    On retire la demande de l'index (elle est maintenant "dispatched")
+      await env.SUBSCRIBERS.put("running", JSON.stringify({
+        queue_id: demandeId,
+        ts: Date.now(),
+      }), { expirationTtl: RUNNING_TTL_SEC });
+
+      // Retirer de l'index de file (on traite cette demande maintenant)
+      let index = [];
+      const indexRaw = await env.SUBSCRIBERS.get("queue_index");
+      if (indexRaw) {
+        try {
+          index = JSON.parse(indexRaw);
+        } catch (_) {
+          index = [];
+        }
+      }
+      const nouvelIndex = index.filter((id) => id !== demandeId);
+      if (nouvelIndex.length > 0) {
+        await env.SUBSCRIBERS.put("queue_index", JSON.stringify(nouvelIndex), { expirationTtl: QUEUE_TTL_SEC });
+      } else {
+        await env.SUBSCRIBERS.delete("queue_index");
+      }
+
+      const demande = {
+        id: demandeId,
+        chat_id: String(chatId),
+        commande: commandeBrute,
+        limite,
+        duree,
+        tentatives: 0,
+      };
+
+      const dispatched = await declencher_prochaine_demande(env, demande);
+      if (!dispatched) {
+        // Échec du dispatch : libérer le verrou et supprimer l'entrée de file
+        await env.SUBSCRIBERS.delete("running");
+        await env.SUBSCRIBERS.delete(`queue:${demandeId}`);
         await repondre(
           env,
           chatId,
@@ -327,13 +454,9 @@ export default {
         return Response.json({ ok: true });
       }
 
-      await repondre(
-        env,
-        chatId,
-        "⏳ Traitement en cours, tu recevras le résultat ici."
-      );
-
+      await repondre(env, chatId, "⏳ Traitement en cours, tu recevras le résultat ici.");
       return Response.json({ ok: true });
+
     } catch (err) {
       console.error("Erreur générale Worker :", err);
       return Response.json({ ok: true });

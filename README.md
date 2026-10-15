@@ -44,6 +44,7 @@ Le bot Telegram est public et accessible sans liste blanche.
 - `CF_ACCOUNT_ID` : ID de compte Cloudflare.
 - `CF_KV_NAMESPACE_ID` : ID du namespace Cloudflare KV `SUBSCRIBERS`.
 - `CF_API_TOKEN` : Token API Cloudflare avec permissions d'écriture/lecture sur le KV.
+- `GITHUB_TOKEN` : Token d'accès GitHub (automatique ou PAT) pour le chaînage et dépilement des requêtes Telegram en attente.
 
 ### Variables GitHub Actions (`Settings > Secrets and variables > Actions > Variables`)
 - `ENABLE_AUDIO` : `1` ou `true` pour activer la synthèse vocale Kokoro-82M.

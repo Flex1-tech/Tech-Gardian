@@ -122,11 +122,14 @@ jobs:
           PAYLOAD_CHAT_ID: ${{ github.event.client_payload.chat_id }}
           PAYLOAD_LIMITE: ${{ github.event.client_payload.limite }}
           PAYLOAD_DUREE: ${{ github.event.client_payload.duree }}
+          PAYLOAD_QUEUE_ID: ${{ github.event.client_payload.queue_id }}
           INPUT_LIMITE: ${{ inputs.limite }}
           INPUT_DUREE: ${{ inputs.duree }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
@@ -142,6 +145,7 @@ jobs:
           chat_id = os.environ.get('PAYLOAD_CHAT_ID', '').strip()
           limite = os.environ.get('PAYLOAD_LIMITE') or os.environ.get('INPUT_LIMITE', '15')
           duree = os.environ.get('PAYLOAD_DUREE') or os.environ.get('INPUT_DUREE', '12')
+          queue_id = os.environ.get('PAYLOAD_QUEUE_ID', '').strip()
 
           cmd = [sys.executable, 'bot_runner.py', '--mode', mode, '--source', source]
           if chat_id:
@@ -152,6 +156,8 @@ jobs:
               cmd.extend(['--duree', str(duree)])
           if force:
               cmd.append('--force')
+          if queue_id:
+              cmd.extend(['--queue-id', queue_id])
 
           sys.exit(subprocess.call(cmd))
           "
