@@ -67,6 +67,8 @@ class KokoroEngine:
         self.telecharger_si_absent = telecharger_si_absent
         self._kokoro_instance = None
         self._mode = None  # "onnx" ou "torch"
+        self._voix_idriss = None
+
 
     def initialiser(self) -> bool:
         """Initialise le moteur Kokoro-82M en mémoire."""
@@ -102,6 +104,21 @@ class KokoroEngine:
             from kokoro import KPipeline
             logger.info("Chargement du modèle Kokoro-82M PyTorch (KPipeline)...")
             self._kokoro_instance = KPipeline(lang_code="f")
+
+            chemin_voix = Path("mm_perso.pt")
+            if chemin_voix.is_file():
+                import torch
+                self._voix_idriss = torch.load(
+                    chemin_voix,
+                    map_location="cpu",
+                    weights_only=True,
+                )
+                logger.info("Voix masculine clonée chargée depuis mm_perso.pt")
+            else:
+                raise FileNotFoundError(
+                    "Fichier de voix masculine absent : mm_perso.pt"
+                )
+
             self._mode = "torch"
             logger.info("Kokoro-82M KPipeline initialisé avec succès.")
             return True
@@ -133,11 +150,21 @@ class KokoroEngine:
 
         elif self._mode == "torch":
             morceaux = []
-            generator = self._kokoro_instance(texte, voice=voix, speed=speed)
+
+            voix_effective = self._voix_idriss if voix == "mm_perso" else voix
+
+            generator = self._kokoro_instance(
+                texte,
+                voice=voix_effective,
+                speed=speed,
+            )
+
             for _, _, audio in generator:
                 morceaux.append(audio)
+
             if morceaux:
                 return np.concatenate(morceaux).astype(np.float32)
+
             return np.zeros(0, dtype=np.float32)
 
         raise RuntimeError(f"Mode Kokoro non supporté : {self._mode}")
@@ -193,7 +220,7 @@ def generer_audio_podcast(
 
     # Attribution des voix Kokoro-82M
     voix_camille = os.getenv("KOKORO_VOICE_CAMILLE", "ff_siwis")
-    voix_idriss = os.getenv("KOKORO_VOICE_IDRISS", "am_adam")
+    voix_idriss = "mm_perso"
 
     pistes: List[np.ndarray] = []
     pause_replique = np.zeros(int(SAMPLE_RATE * 0.4), dtype=np.float32)   # 400ms de silence

@@ -1,4 +1,3 @@
-
 """Génération des résumés structurés et de la synthèse globale Gemini."""
 
 import os
@@ -11,11 +10,15 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
 from article_contract import normaliser_articles
-from editorial_contract import SyntheseEditoriale, preparer_contexte_editorial, verifier_references_sources
+from editorial_contract import (
+    SyntheseEditoriale,
+    preparer_contexte_editorial,
+    verifier_references_sources,
+)
 
 load_dotenv()
 
-MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 
 logger = logging.getLogger(__name__)
 
@@ -28,13 +31,16 @@ def get_client():
     try:
         from google import genai
     except ImportError as exc:
-        raise RuntimeError("La dépendance google-genai est requise pour résumer") from exc
+        raise RuntimeError(
+            "La dépendance google-genai est requise pour résumer"
+        ) from exc
     return genai.Client(api_key=api_key)
 
 
 # --------------------------------------------------
 # 1. SCHEMA DE SORTIE
 # --------------------------------------------------
+
 
 class FicheArticle(BaseModel):
     id: str = Field(description="Identifiant exact de l'article fourni")
@@ -50,9 +56,7 @@ class FicheArticle(BaseModel):
     chiffres_importants: List[str] = Field(
         description="Chiffres et mesures avec leur contexte et unité"
     )
-    limites: str = Field(
-        description="Limites explicites ou informations insuffisantes"
-    )
+    limites: str = Field(description="Limites explicites ou informations insuffisantes")
     langue_source: str = Field(
         description="Langue détectée, par exemple fr, en ou inconnue"
     )
@@ -65,6 +69,7 @@ class LotFiches(BaseModel):
 # --------------------------------------------------
 # 2. UTILITAIRES
 # --------------------------------------------------
+
 
 def decouper_lots(elements, taille):
     iterator = iter(elements)
@@ -93,9 +98,7 @@ def preparer_article(article, index, contenus_complets=None):
     # Priorité au texte intégral seulement s'il a été extrait
     # et contient réellement plus d'informations.
     contenu = (
-        texte_integral
-        if len(texte_integral.strip()) > len(resume_rss)
-        else resume_rss
+        texte_integral if len(texte_integral.strip()) > len(resume_rss) else resume_rss
     )
 
     return {
@@ -139,11 +142,14 @@ Ne modifie jamais les identifiants.
 # 4. APPEL GEMINI PAR LOT
 # --------------------------------------------------
 
+
 def resumer_lot(lot):
     try:
         from google.genai import types
     except ImportError as exc:
-        raise RuntimeError("La dépendance google-genai est requise pour résumer") from exc
+        raise RuntimeError(
+            "La dépendance google-genai est requise pour résumer"
+        ) from exc
 
     prompt = (
         INSTRUCTIONS
@@ -168,10 +174,7 @@ def resumer_lot(lot):
     if resultat is None:
         raise ValueError("Gemini n'a retourné aucune fiche structurée")
 
-    fiches = [
-        fiche.model_dump()
-        for fiche in resultat.articles
-    ]
+    fiches = [fiche.model_dump() for fiche in resultat.articles]
 
     attendus = {article["id"] for article in lot}
     recus = [fiche["id"] for fiche in fiches]
@@ -180,9 +183,7 @@ def resumer_lot(lot):
         raise ValueError("Identifiants dupliqués dans la réponse")
 
     if set(recus) != attendus:
-        raise ValueError(
-            f"Lot incomplet : attendus={attendus}, reçus={set(recus)}"
-        )
+        raise ValueError(f"Lot incomplet : attendus={attendus}, reçus={set(recus)}")
 
     return {fiche["id"]: fiche for fiche in fiches}
 
@@ -190,6 +191,7 @@ def resumer_lot(lot):
 # --------------------------------------------------
 # 5. FONCTION PRINCIPALE
 # --------------------------------------------------
+
 
 def generer_resumes(
     articles,
@@ -256,7 +258,9 @@ def generer_synthese_globale(
     ``retourner_objet=False`` préserve le contrat historique (chaîne de texte).
     Le podcast demande explicitement l'objet Pydantic structuré.
     """
-    articles_prepares, catalogue = preparer_contexte_editorial(articles, fiches_editoriales)
+    articles_prepares, catalogue = preparer_contexte_editorial(
+        articles, fiches_editoriales
+    )
     if not articles_prepares:
         raise ValueError("Impossible de générer une synthèse sans article exploitable")
     contexte = f"Thème ou domaine : {domaine}\n" if domaine else ""
@@ -278,7 +282,9 @@ Règles :
     try:
         from google.genai import types
     except ImportError as exc:
-        raise RuntimeError("La dépendance google-genai est requise pour la synthèse") from exc
+        raise RuntimeError(
+            "La dépendance google-genai est requise pour la synthèse"
+        ) from exc
     client = get_client()
     response = client.models.generate_content(
         model=MODEL,
