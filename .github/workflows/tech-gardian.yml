@@ -77,7 +77,7 @@ jobs:
 
       - name: Exécution des tests unitaires
         run: |
-          python -m unittest test_reports test_podcast test_consistency test_audit_validation
+          python -m unittest test_reports test_podcast test_consistency test_audit_validation test_diffusion_multi_destinataires
 
       - name: Détermination sécurisée des paramètres
         id: params

@@ -42,31 +42,80 @@ class Notifier:
 
     @property
     def est_actif(self) -> bool:
-        return bool(self.token and self.chat_id)
+        return bool(self.token)
 
-    def _post(self, endpoint: str, data: Optional[dict] = None, files: Optional[dict] = None) -> Optional[dict]:
-        """Appel POST vers l'API Telegram sans jamais lever d'exception."""
+    def _post(
+        self,
+        endpoint: str,
+        data: Optional[dict] = None,
+        files: Optional[dict] = None,
+        max_tentatives: int = 2,
+    ) -> Optional[dict]:
+        """Appel POST vers l'API Telegram avec gestion des retries transitoires et du 429."""
         if not self.est_actif:
             return None
         url = f"{self.api_url}/{endpoint}"
-        try:
-            resp = requests.post(url, data=data, files=files, timeout=30)
-            if resp.status_code == 429:
-                retry_after = resp.json().get("parameters", {}).get("retry_after", 3)
-                logger.warning(f"Telegram 429: attente de {retry_after}s")
-                time.sleep(float(retry_after))
+        target_chat = (data or {}).get("chat_id") or self.chat_id
+
+        for tentative in range(1, max_tentatives + 1):
+            try:
+                # Repositionner les flux de fichiers s'ils ont déjà été lus
+                if files:
+                    for nom_champ, info_fichier in files.items():
+                        flux = info_fichier[1] if isinstance(info_fichier, tuple) and len(info_fichier) > 1 else info_fichier
+                        if hasattr(flux, "seek") and callable(flux.seek):
+                            try:
+                                flux.seek(0)
+                            except Exception:
+                                pass
+
                 resp = requests.post(url, data=data, files=files, timeout=30)
 
-            if not resp.ok:
-                logger.warning(
-                    f"Erreur Telegram {endpoint} (HTTP {resp.status_code}) pour chat {self.chat_id}: {resp.text}"
-                )
-                return resp.json() if resp.text.startswith("{") else None
+                # Gestion du rate limit Telegram 429 (Too Many Requests)
+                if resp.status_code == 429:
+                    retry_after = 3.0
+                    try:
+                        retry_after = float(resp.json().get("parameters", {}).get("retry_after", 3.0))
+                    except Exception:
+                        pass
+                    retry_after = min(10.0, max(1.0, retry_after))
+                    logger.warning(
+                        f"Telegram 429: attente de {retry_after}s avant nouvelle tentative..."
+                    )
+                    time.sleep(retry_after)
+                    if tentative < max_tentatives:
+                        continue
+                    return None
 
-            return resp.json()
-        except Exception as e:
-            logger.warning(f"Exception réseau Telegram ({endpoint}, token {masquer_token(self.token)}) : {e}")
-            return None
+                # Erreurs transitoires Telegram (500, 502, 503, 504)
+                if resp.status_code in (500, 502, 503, 504) and tentative < max_tentatives:
+                    logger.warning(
+                        f"Erreur transitoire Telegram (HTTP {resp.status_code}) tentative {tentative}/{max_tentatives} pour chat {target_chat}."
+                    )
+                    time.sleep(1.0)
+                    continue
+
+                if not resp.ok:
+                    logger.warning(
+                        f"Erreur Telegram {endpoint} (HTTP {resp.status_code}) pour chat {target_chat}: {resp.text}"
+                    )
+                    return resp.json() if resp.text.startswith("{") else None
+
+                return resp.json()
+
+            except requests.exceptions.RequestException as e:
+                logger.warning(
+                    f"Exception réseau Telegram ({endpoint}, tentative {tentative}/{max_tentatives}) : {e}"
+                )
+                if tentative < max_tentatives:
+                    time.sleep(1.0)
+                    continue
+                return None
+            except Exception as e:
+                logger.warning(f"Exception réseau Telegram ({endpoint}, token {masquer_token(self.token)}) : {e}")
+                return None
+
+        return None
 
     def send(self, text: str, parse_mode: str = "HTML", chat_id: Optional[str | int] = None) -> Optional[int]:
         """Envoie un message texte simple (tronqué à 4096 car.)."""

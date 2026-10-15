@@ -21,7 +21,7 @@ import os
 from pathlib import Path
 import sys
 import time
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Optional, Set
 
 from dotenv import load_dotenv
 import requests
@@ -227,7 +227,8 @@ class CloudflareKV:
                 continue
             try:
                 data = json.loads(val)
-                if data.get("etat") in ("queued", "running", "delivery_pending"):
+                st = data.get("status") or data.get("etat")
+                if st in ("queued", "running", "delivery_pending"):
                     demandes.append({"key": cle, "data": data})
             except Exception:
                 pass
@@ -246,25 +247,38 @@ class CloudflareKV:
                 data = {}
         data.update(updates)
         data["updated_at"] = int(time.time() * 1000)
-        ttl = 3600 if data.get("etat") == "completed" else REQ_TTL_SEC
+        st = data.get("status") or data.get("etat")
+        ttl = 3600 if st == "completed" else REQ_TTL_SEC
         return self.ecrire_cle(req_key, json.dumps(data), ttl_secondes=ttl)
 
     def marquer_demande_terminee(self, req_key: str, delivery_info: dict) -> bool:
         """Marque une demande comme livrée avec succès et conserve l'enregistrement 1h pour audit."""
         return self.mettre_a_jour_demande(
             req_key,
-            {"etat": "completed", "delivery_info": delivery_info, "error": None},
+            {
+                "status": "completed",
+                "etat": "completed",
+                "delivery": delivery_info,
+                "delivery_info": delivery_info,
+                "error": None,
+            },
         )
 
     def marquer_demande_echec(self, req_key: str, erreur: str) -> bool:
         """Incrémente les tentatives ou marque en échec définitif si max atteint."""
         val = self.lire_cle(req_key)
         data = json.loads(val) if val else {}
-        tentatives = int(data.get("tentatives", 0)) + 1
+        tentatives = int(data.get("attempts") or data.get("tentatives", 0)) + 1
         nouvel_etat = "failed" if tentatives >= MAX_TENTATIVES else "queued"
         return self.mettre_a_jour_demande(
             req_key,
-            {"etat": nouvel_etat, "tentatives": tentatives, "error": erreur},
+            {
+                "status": nouvel_etat,
+                "etat": nouvel_etat,
+                "attempts": tentatives,
+                "tentatives": tentatives,
+                "error": erreur,
+            },
         )
 
     def enregistrer_resultat_cache(self, cache_key: str, data: dict, ttl_secondes: int = CACHE_TTL_SEC) -> bool:
@@ -477,8 +491,72 @@ def verifier_cache_existant(age_max_heures: float = 6.0, cache_key: Optional[str
 
 
 # ==============================================================================
-# ENVOI MULTI-DESTINATAIRES AVEC GESTION DU DÉBIT ET FILE_ID
+# GESTION DES DESTINATAIRES ET DIFFUSION MULTI-UTILISATEURS
 # ==============================================================================
+
+def assainir_destinataires(destinataires: Iterable[Any]) -> List[str]:
+    """Valide, normalise et déduplique les identifiants de chat destinataires."""
+    import re
+    valides: List[str] = []
+    vus: Set[str] = set()
+    for d in destinataires:
+        if d is None:
+            continue
+        s = str(d).strip()
+        if not s or s in vus:
+            continue
+        # Accepte les entiers Telegram (-100..., 123456)
+        # ainsi que les identifiants alphanumériques pour tests et canaux (ex: "CHAT_1", "@canal", "DEST_A")
+        if re.match(r"^(@?[A-Za-z0-9_-]{1,64}|-?\d+)$", s):
+            vus.add(s)
+            valides.append(s)
+        else:
+            logger.warning(f"Identifiant destinataire suspect ou invalide rejeté : {s}")
+    return valides
+
+
+def determiner_destinataires_eligibles(
+    chat_principal: Optional[str] = None,
+    demandes_calcul: Optional[List[dict]] = None,
+    source: str = "manual",
+    mode: str = "report",
+    kv: Optional[CloudflareKV] = None,
+) -> List[str]:
+    """Détermine et déduplique la liste ordonnée des destinataires éligibles.
+
+    - Commandes individuelles (source='telegram' ou utilisateur individuel) :
+      L'utilisateur émetteur (chat_principal ou chat_id de la demande) est destinataire
+      direct sans exiger d'abonnement préalable. Tout utilisateur lambda ayant soumis une
+      requête groupée sur ce même calcul (demandes_calcul) est inclus.
+    - Diffusion collective planifiée (source='schedule' ou mode='schedule') :
+      Tous les abonnés enregistrés dans Cloudflare KV sont inclus.
+    """
+    destinataires: List[str] = []
+
+    # 1. Demandeur principal direct (utilisateur lambda ou admin)
+    if chat_principal:
+        destinataires.append(str(chat_principal).strip())
+
+    # 2. Utilisateurs lambda ou abonnés ayant émis une demande en attente pour ce calcul
+    if demandes_calcul:
+        for d in demandes_calcul:
+            data = d.get("data", {}) if isinstance(d, dict) else {}
+            cid = data.get("chat_id")
+            if cid is not None:
+                destinataires.append(str(cid).strip())
+
+    # 3. Diffusion collective planifiée (abonnés KV)
+    if source == "schedule" or mode == "schedule":
+        if kv and kv.est_configure:
+            try:
+                abonnes = kv.lister_abonnes()
+                logger.info(f"Diffusion collective planifiée : {len(abonnes)} abonnés récupérés depuis KV.")
+                destinataires.extend(str(a).strip() for a in abonnes if a)
+            except Exception as e:
+                logger.error(f"Erreur lors de la récupération des abonnés KV : {e}")
+
+    return assainir_destinataires(destinataires)
+
 
 def diffuser_resultats(
     notifier: Notifier,
@@ -489,9 +567,28 @@ def diffuser_resultats(
     mention_cache: Optional[str] = None,
     mode: str = "report",
 ) -> Dict[str, bool]:
-    """Envoie les artefacts autorisés selon le mode à chaque destinataire."""
+    """Envoie les artefacts autorisés selon le mode à chaque destinataire éligible.
+
+    Garantit l'isolation stricte des erreurs : l'échec d'un destinataire n'interrompt pas
+    la livraison aux autres. Met en place un repli vers le fichier local si l'envoi par
+    file_id échoue.
+    """
+    destinataires_propres = assainir_destinataires(destinataires)
     statuts_livraison: Dict[str, bool] = {}
-    if not notifier.est_actif or not destinataires:
+
+    bilan = {
+        "total_eligibles": len(destinataires_propres),
+        "succes": 0,
+        "echecs": 0,
+        "details": {},
+    }
+    recap_data["bilan_diffusion"] = bilan
+
+    if not notifier.est_actif or not destinataires_propres:
+        logger.info(
+            f"Diffusion non exécutée : notifier actif={notifier.est_actif}, "
+            f"destinataires={len(destinataires_propres)}."
+        )
         return statuts_livraison
 
     cached_file_ids: Dict[str, str] = {}
@@ -500,10 +597,9 @@ def diffuser_resultats(
     pdf_file = fichiers.get("pdf")
     audio_file = fichiers.get("audio")
 
-    for chat_id in destinataires:
-        if not chat_id:
-            continue
+    logger.info(f"Début diffusion ({mode}) vers {len(destinataires_propres)} destinataire(s)...")
 
+    for i, chat_id in enumerate(destinataires_propres):
         livre = False
         try:
             if mention_cache:
@@ -523,6 +619,7 @@ def diffuser_resultats(
                     )
                     # Repli sur fichier local si l'envoi par file_id échoue
                     if not fid and isinstance(source_pdf, str) and isinstance(pdf_file, Path) and pdf_file.is_file():
+                        logger.warning(f"Repli sur fichier PDF local pour le chat {chat_id}...")
                         fid = notifier.send_document(
                             pdf_file,
                             caption="📄 <b>Rapport PDF : Robotique appliquée à la santé</b>",
@@ -555,7 +652,9 @@ def diffuser_resultats(
                         caption=caption_audio,
                         chat_id=chat_id,
                     )
+                    # Repli sur fichier local si l'envoi par file_id échoue
                     if not fid and isinstance(source_audio, str) and isinstance(audio_file, Path) and audio_file.is_file():
+                        logger.warning(f"Repli sur fichier audio local pour le chat {chat_id}...")
                         fid = notifier.send_audio(
                             audio_file,
                             caption=caption_audio,
@@ -582,6 +681,13 @@ def diffuser_resultats(
                         caption="📄 <b>Rapport PDF : Robotique appliquée à la santé</b>",
                         chat_id=chat_id,
                     )
+                    if not fid and isinstance(source_pdf, str) and isinstance(pdf_file, Path) and pdf_file.is_file():
+                        logger.warning(f"Repli sur PDF local (mode {mode}) pour {chat_id}...")
+                        fid = notifier.send_document(
+                            pdf_file,
+                            caption="📄 <b>Rapport PDF : Robotique appliquée à la santé</b>",
+                            chat_id=chat_id,
+                        )
                     if fid:
                         cached_file_ids["pdf"] = fid
                         livre_pdf = True
@@ -593,6 +699,13 @@ def diffuser_resultats(
                         caption="🎧 <b>Épisode audio : Veille robotique et santé</b>",
                         chat_id=chat_id,
                     )
+                    if not fid and isinstance(source_audio, str) and isinstance(audio_file, Path) and audio_file.is_file():
+                        logger.warning(f"Repli sur audio local (mode {mode}) pour {chat_id}...")
+                        fid = notifier.send_audio(
+                            audio_file,
+                            caption="🎧 <b>Épisode audio : Veille robotique et santé</b>",
+                            chat_id=chat_id,
+                        )
                     if fid:
                         cached_file_ids["audio"] = fid
 
@@ -606,18 +719,36 @@ def diffuser_resultats(
                 )
                 livre = livre_pdf
 
-            time.sleep(delai_entre_envois)
+            # Décompte du bilan
+            if livre:
+                bilan["succes"] += 1
+                bilan["details"][chat_id] = "succes"
+            else:
+                bilan["echecs"] += 1
+                bilan["details"][chat_id] = "echec"
+
+            if i < len(destinataires_propres) - 1:
+                time.sleep(delai_entre_envois)
 
         except Exception as e:
             msg_err = str(e)
             logger.warning(f"Erreur diffusion pour le chat {chat_id} : {msg_err}")
             livre = False
+            bilan["echecs"] += 1
+            bilan["details"][chat_id] = f"erreur: {msg_err}"
             if "403" in msg_err or "bot was blocked" in msg_err.lower():
                 logger.info(f"Chat {chat_id} a bloqué le bot : retrait des abonnés.")
-                kv.supprimer_abonne(chat_id)
+                try:
+                    kv.supprimer_abonne(chat_id)
+                except Exception as ex_sup:
+                    logger.warning(f"Impossible de supprimer l'abonné {chat_id} : {ex_sup}")
 
         statuts_livraison[chat_id] = livre
 
+    logger.info(
+        f"Bilan diffusion terminé ({mode}) : {bilan['succes']}/{bilan['total_eligibles']} réussis, "
+        f"{bilan['echecs']} échecs."
+    )
     recap_data["cached_file_ids"] = cached_file_ids
     return statuts_livraison
 
@@ -743,11 +874,13 @@ def orchestrer_run(
                 if fid_audio:
                     fichiers_cache["audio"] = fid_audio
 
-                destinataires_cache = [chat_principal] if chat_principal else []
-                for d in demandes_calcul:
-                    cid = d["data"].get("chat_id")
-                    if cid and cid not in destinataires_cache:
-                        destinataires_cache.append(cid)
+                destinataires_cache = determiner_destinataires_eligibles(
+                    chat_principal=chat_principal,
+                    demandes_calcul=demandes_calcul,
+                    source=source,
+                    mode=mode,
+                    kv=kv,
+                )
 
                 recap_cache = {
                     "nb_articles": res_cache.get("articles_count", 0),
@@ -768,7 +901,7 @@ def orchestrer_run(
                 )
                 for d in demandes_calcul:
                     cid = d["data"].get("chat_id")
-                    if statuts_c.get(cid):
+                    if statuts_c.get(str(cid)) or statuts_c.get(cid):
                         kv.marquer_demande_terminee(d["key"], {"chat_id": cid, "cache": True})
                 _nettoyer_apres_job(succes=True)
                 return 0
@@ -779,11 +912,13 @@ def orchestrer_run(
         cache_complet = cache_info and cache_info.get("pdf_path") and cache_info["pdf_path"].is_file()
         if cache_complet:
             logger.info(f"Cache local valide trouvé ({cache_info['age_heures']}h). Envoi direct.")
-            destinataires_cache = [chat_principal] if chat_principal else []
-            for d in demandes_calcul:
-                cid = d["data"].get("chat_id")
-                if cid and cid not in destinataires_cache:
-                    destinataires_cache.append(cid)
+            destinataires_cache = determiner_destinataires_eligibles(
+                chat_principal=chat_principal,
+                demandes_calcul=demandes_calcul,
+                source=source,
+                mode=mode,
+                kv=kv,
+            )
 
             fichiers_cache = {"pdf": cache_info["pdf_path"]}
             recap_cache = {
@@ -804,7 +939,7 @@ def orchestrer_run(
             )
             for d in demandes_calcul:
                 cid = d["data"].get("chat_id")
-                if statuts_c.get(cid):
+                if statuts_c.get(str(cid)) or statuts_c.get(cid):
                     kv.marquer_demande_terminee(d["key"], {"chat_id": cid, "cache_local": True})
             _nettoyer_apres_job(succes=True)
             return 0
@@ -880,23 +1015,13 @@ def orchestrer_run(
         progression_cb("envoi_debut", {})
 
         # 6. Détermination stricte des destinataires
-        destinataires: List[str] = []
-        if chat_principal:
-            destinataires.append(chat_principal)
-
-        # Ajouter tous les demandeurs rattachés à ce calcul dans KV
-        for d in demandes_calcul:
-            cid = d["data"].get("chat_id")
-            if cid and cid not in destinataires:
-                destinataires.append(cid)
-
-        # Abonnés uniquement pour les exécutions planifiées (source=schedule)
-        if kv.est_configure and source == "schedule":
-            abonnes = kv.lister_abonnes()
-            logger.info(f"Diffusion programmée vers {len(abonnes)} abonnés.")
-            destinataires.extend(abonnes)
-
-        destinataires = list(dict.fromkeys(d for d in destinataires if d))
+        destinataires = determiner_destinataires_eligibles(
+            chat_principal=chat_principal,
+            demandes_calcul=demandes_calcul,
+            source=source,
+            mode=mode,
+            kv=kv,
+        )
 
         sources_inactives = [
             sid for sid, st in pipeline_res.get("statuts_sources", {}).items()
@@ -935,7 +1060,7 @@ def orchestrer_run(
         cached_ids = recap_data.get("cached_file_ids", {})
         for d in demandes_calcul:
             cid = d["data"].get("chat_id")
-            if statuts_livraison.get(cid):
+            if statuts_livraison.get(str(cid)) or statuts_livraison.get(cid):
                 kv.marquer_demande_terminee(
                     d["key"],
                     delivery_info={
