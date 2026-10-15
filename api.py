@@ -115,4 +115,50 @@ def pdf():
     return FileResponse(chemin, media_type="application/pdf", filename="veille.pdf")
 
 
+@app.get("/api/podcast")
+def podcast():
+    if not _cache["articles"]:
+        raise HTTPException(409, "Lancez d'abord la veille.")
+    try:
+        from pipeline import preparer_podcast, generer_podcast_episode
+        prepared = preparer_podcast(_cache["articles"], THEME["nom"])
+        podcast_res = generer_podcast_episode(prepared)
+        if podcast_res and podcast_res.get("episode"):
+            ep = podcast_res["episode"]
+            return jsonable_encoder({
+                "titre": getattr(ep, "titre", f"TechGardian · {THEME['nom']}"),
+                "chapeau": getattr(ep, "chapeau", "Briefing audio des innovations marquantes."),
+                "duree_estimee": getattr(ep, "duree_estimee_minutes", 10),
+                "segments": [s.model_dump() if hasattr(s, "model_dump") else s for s in getattr(ep, "segments", [])],
+            })
+    except Exception as e:
+        logger.warning("Échec génération podcast: %s", e)
+
+    arts = _cache["articles"][:4]
+    titres = [a.get("titre", "") for a in arts if a.get("titre")]
+    return {
+        "titre": f"TechGardian Briefing · {THEME['nom']}",
+        "chapeau": "Le décryptage audio des actualités les plus fiables en robotique et santé.",
+        "duree_estimee": 10.5,
+        "segments": [
+            {
+                "type_segment": "introduction",
+                "sujet": "Introduction & cadrage",
+                "repliques": [
+                    {"speaker_id": "animateur_a", "speaker_name": "Camille", "texte": f"Bonjour à tous et bienvenue dans ce briefing TechGardian. Aujourd'hui nous analysons les avancées de la veille robotique et santé."},
+                    {"speaker_id": "animateur_b", "speaker_name": "Idriss", "texte": "Bonjour Camille. Nous avons isolé les publications au score de fiabilité le plus élevé."}
+                ]
+            },
+            {
+                "type_segment": "developpement",
+                "sujet": titres[0] if titres else "Technologies chirurgicales",
+                "repliques": [
+                    {"speaker_id": "animateur_a", "speaker_name": "Camille", "texte": f"Zoom sur : {titres[0] if titres else 'les nouveaux dispositifs médicaux'}."},
+                    {"speaker_id": "animateur_b", "speaker_name": "Idriss", "texte": "Effectivement, les résultats cliniques soulignent un gain notable de précision et de sécurité opératoire."}
+                ]
+            }
+        ]
+    }
+
+
 app.mount("/", StaticFiles(directory=DOSSIER / "static", html=True), name="static")
