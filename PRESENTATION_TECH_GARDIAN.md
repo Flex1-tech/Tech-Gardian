@@ -61,7 +61,7 @@ Délivrer de façon autonome, fiable et régulière (ou à la demande) une synth
 - **Scoring et filtrage par mots-clés pondérés :** Calcul déterministe d'un score de pertinence (chirurgie, réhabilitation, prothèses, conformité réglementaire FDA/CE).
 - **Génération hybride (Gemini + Fallback déterministe) :** Synthèse automatique par Gemini 2.5 Flash avec repli hors-ligne en cas de panne d'API ou absence de clé.
 - **Rapports PDF vectoriels et typographiés :** Génération via ReportLab avec mise en page structurée, tableau de synthèse et liens cliquables.
-- **Podcast audio deux voix (Kokoro-82M) :** Alternance dynamique entre Camille (vulgarisatrice, voix féminine personnalisée `ff_perso.pt`, repli `ff_siwis`) et Idriss (expert technique, voix masculine personnalisée `mm_perso.pt`, repli `am_adam`), sans dépendance à des API payantes comme ElevenLabs.
+- **Podcast audio deux voix (Kokoro-82M) :** Alternance dynamique entre Camille (vulgarisatrice, voix féminine `ff_siwis`) et Idriss (expert technique, voix masculine `mm_perso.pt`), sans dépendance à des API payantes comme ElevenLabs.
 - **Séparation stricte des livrables :** `/veille` ne renvoie que le PDF ; `/podcast` ne renvoie que le MP3.
 - **Cache partagé KV (6 heures) :** Réponse en 1 à 2 secondes pour les requêtes répétées d'un même thème, épargnant le calcul lourd.
 - **Déduplication et dépilement asynchrone :** Traitement en rafale sans écrasement mutuel ni perte de requêtes.
@@ -553,7 +553,7 @@ Deuxièmement, lors de l'exécution planifiée (le cron du lundi et jeudi matin)
 *Réponse :* Nous appliquons une stratégie de *Grounding* strict (ancrage documentaire) dans nos prompts système. Nous transmettons à Gemini le texte intégral nettoyé de l'article RSS issu de sources médicales fiables, et nous lui interdisons formellement d'extrapoler ou d'ajouter des faits extérieurs. De plus, le rapport PDF intègre systématiquement la source d'origine et le lien URL cliquable vers l'article initial, permettant au lecteur de vérifier l'information à la source.
 
 **Q11 : Comment fonctionne le modèle audio Kokoro-82M et comment générez-vous deux voix distinctes ?**  
-*Réponse :* Kokoro-82M est un modèle open-weight compact de 82 millions de paramètres. Il prend en entrée des phonèmes et applique des tenseurs de style vocal pour synthétiser la parole. Pour Camille, nous utilisons le profil vocal féminin personnalisé `ff_perso.pt` (avec repli sur `ff_siwis`). Pour Idriss, nous utilisons le profil vocal masculin personnalisé `mm_perso.pt` (avec repli sur `am_adam`). Les dialogues sont générés réplique par réplique, puis assemblés avec de courts silences de 400 ms pour reproduire la dynamique d'une vraie conversation en studio.
+*Réponse :* Kokoro-82M est un modèle open-weight compact de 82 millions de paramètres. Il prend en entrée des phonèmes et applique des tenseurs de style vocal pour synthétiser la parole. Pour Camille, nous utilisons le profil vocal féminin natif `ff_siwis`. Pour Idriss, nous utilisons un profil vocal masculin `mm_perso.pt` (ou à défaut une modulation de pitch sur le spectre audio). Les dialogues sont générés réplique par réplique, puis assemblés avec de courts silences de 300 ms pour reproduire la dynamique d'une vraie conversation en studio.
 
 #### Questions sur la Sécurité et les Tests
 

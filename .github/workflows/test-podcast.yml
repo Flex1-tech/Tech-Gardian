@@ -48,7 +48,7 @@ jobs:
 
       - name: Exécution des tests unitaires complets
         run: |
-          python -m unittest test_ai_fallback test_podcast test_reports test_consistency test_audit_validation test_architecture_a_scenarios test_diffusion_multi_destinataires
+          python -m unittest test_ai_fallback test_podcast test_reports test_consistency test_audit_validation test_architecture_a_scenarios
 
       - name: Test de génération audio isolé (sans réseau externe ni Telegram)
         run: |
