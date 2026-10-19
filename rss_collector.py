@@ -168,6 +168,10 @@ async def collecter(sites):
                         "contact": contact,
                         "nb_liens_externes": nb_liens,
                         "lien_ok": None,  # Renseigné par enrichir()
+                        "contenu_integral": "",
+                        "content_status": "extrait_rss",
+                        "content_length": len(nettoyer_resume(resume_brut)),
+                        "extraction_method": "rss_fallback",
                     })
 
                 dernier_art = max(dates_articles) if dates_articles else None
@@ -199,33 +203,131 @@ async def collecter(sites):
     return articles, statuts_sources
 
 
-async def enrichir(articles):
-    """Vérifie le lien et complète l'auteur, en parallèle."""
+def extraire_texte_page(html_texte: str) -> dict:
+    """Extrait le texte principal d'une page HTML d'article nettoyé de la navigation et des éléments parasites."""
+    if not html_texte or not html_texte.strip():
+        return {
+            "contenu_integral": "",
+            "content_status": "extrait_rss",
+            "content_length": 0,
+            "extraction_method": "rss_fallback",
+            "auteur": None,
+        }
+
+    soup = BeautifulSoup(html_texte, "html.parser")
+
+    # Recherche d'auteur dans les métadonnées
+    auteur_detecte = None
+    for nom_meta in ["author", "parsely-author", "article:author", "dc.creator", "byl", "twitter:creator"]:
+        meta = soup.find("meta", attrs={"name": nom_meta}) or soup.find("meta", attrs={"property": nom_meta})
+        if meta and meta.get("content"):
+            cand = meta["content"].strip()
+            if cand and len(cand) < 100:
+                auteur_detecte = cand
+                break
+
+    # Nettoyage des balises parasites
+    for tag in soup(["script", "style", "noscript", "nav", "header", "footer", "aside", "form", "svg", "iframe", "button", "menu"]):
+        tag.decompose()
+
+    # Nettoyage des blocs de consentement et bannières publicitaires
+    classes_parasites = re.compile(r"(cookie|consent|banner|newsletter|social-share|share-box|widget-comments|disclaimer)", re.I)
+    for tag in soup.find_all(attrs={"class": classes_parasites}):
+        tag.decompose()
+    for tag in soup.find_all(attrs={"id": classes_parasites}):
+        tag.decompose()
+
+    conteneur = None
+    methode = "body_paragraphs"
+
+    # 1. Balise sémantique <article>
+    art_tag = soup.find("article")
+    if art_tag and len(art_tag.get_text(strip=True)) > 200:
+        conteneur = art_tag
+        methode = "article_tag"
+    elif soup.find("main") and len(soup.find("main").get_text(strip=True)) > 200:
+        conteneur = soup.find("main")
+        methode = "main_tag"
+    elif soup.find(attrs={"role": "main"}) and len(soup.find(attrs={"role": "main"}).get_text(strip=True)) > 200:
+        conteneur = soup.find(attrs={"role": "main"})
+        methode = "role_main"
+    else:
+        # Classes usuelles d'articles
+        classes_article = re.compile(r"(entry-content|post-content|article-body|article__body|story-body|c-article-body)", re.I)
+        c_tag = soup.find(attrs={"class": classes_article})
+        if c_tag and len(c_tag.get_text(strip=True)) > 200:
+            conteneur = c_tag
+            methode = "content_class"
+        else:
+            conteneur = soup.body or soup
+
+    # Extraction des blocs significatifs (paragraphes, titres, listes)
+    blocs = []
+    for el in conteneur.find_all(["h1", "h2", "h3", "h4", "p", "li"]):
+        txt = " ".join(el.get_text(" ").split()).strip()
+        if not txt:
+            continue
+        # Élimination des petits textes parasites récurrents
+        if len(txt) < 25 and not el.name.startswith("h"):
+            continue
+        if re.search(r"(cookies|tous droits réservés|all rights reserved|privacy policy|terms of service|copyright)", txt, re.I):
+            continue
+        blocs.append(txt)
+
+    texte_integral = "\n\n".join(blocs).strip()
+    longueur = len(texte_integral)
+
+    if longueur >= 600:
+        statut = "complet"
+    elif longueur >= 200:
+        statut = "partiel"
+    else:
+        statut = "extrait_rss"
+        methode = "rss_fallback"
+
+    return {
+        "contenu_integral": texte_integral,
+        "content_status": statut,
+        "content_length": longueur,
+        "extraction_method": methode,
+        "auteur": auteur_detecte,
+    }
+
+
+async def enrichir(articles, extraire_contenu: bool = True):
+    """Vérifie le lien, extrait le contenu textuel intégral et complète l'auteur en parallèle."""
     async with httpx.AsyncClient(
-        timeout=8.0,
+        timeout=12.0,
         follow_redirects=True,
         headers=NAVIGATOR_HEADERS,
     ) as client:
-        await asyncio.gather(*(verifier_article(client, a) for a in articles))
+        await asyncio.gather(*(verifier_et_extraire_article(client, a, extraire_contenu=extraire_contenu) for a in articles))
     return articles
 
 
 async def verifier_article(client, article):
+    """Vérifie le lien et l'auteur (compatibilité existante)."""
+    await verifier_et_extraire_article(client, article, extraire_contenu=False)
+
+
+async def verifier_et_extraire_article(client, article, extraire_contenu: bool = True):
+    """Vérifie l'accessibilité du lien et extrait le contenu textuel complet si demandé."""
     url = article.get("url")
     if not url:
         article["lien_ok"] = False
+        article["content_status"] = "inaccessible"
+        article["contenu_integral"] = ""
+        article["content_length"] = 0
+        article["extraction_method"] = "none"
         return
 
-    besoin_auteur = not article.get("auteur") and not article.get("auteurs")
     try:
-        if besoin_auteur:
-            reponse = await client.get(url)
-        else:
-            reponse = await client.head(url)
-            if reponse.status_code in (403, 405, 429, 501):
-                reponse = await client.get(url)
+        # Si extraction de contenu ou auteur manquant, on fait un GET
+        reponse = await client.get(url)
     except Exception:
         article["lien_ok"] = None
+        if not article.get("content_status"):
+            article["content_status"] = "inaccessible"
         return
 
     code = reponse.status_code
@@ -233,14 +335,31 @@ async def verifier_article(client, article):
         article["lien_ok"] = True
     elif code in (404, 410):
         article["lien_ok"] = False
+        article["content_status"] = "inaccessible"
+        article["contenu_integral"] = ""
+        article["content_length"] = 0
+        article["extraction_method"] = "none"
+        return
     else:
         article["lien_ok"] = None
 
-    if article["lien_ok"] and besoin_auteur:
+    if article["lien_ok"]:
         try:
-            soup = BeautifulSoup(reponse.text, "html.parser")
-            meta = soup.find("meta", attrs={"name": ["author", "parsely-author"]})
-            if meta and meta.get("content"):
-                article["auteur"] = meta["content"].strip()
+            donnees_page = extraire_texte_page(reponse.text)
+            if extraire_contenu and donnees_page["contenu_integral"]:
+                article["contenu_integral"] = donnees_page["contenu_integral"]
+                article["content_status"] = donnees_page["content_status"]
+                article["content_length"] = donnees_page["content_length"]
+                article["extraction_method"] = donnees_page["extraction_method"]
+            elif not article.get("content_status"):
+                resume = article.get("resume") or ""
+                article["contenu_integral"] = resume
+                article["content_status"] = "extrait_rss"
+                article["content_length"] = len(resume)
+                article["extraction_method"] = "rss_fallback"
+
+            if not article.get("auteur") and donnees_page.get("auteur"):
+                article["auteur"] = donnees_page["auteur"]
         except Exception:
-            pass
+            if not article.get("content_status"):
+                article["content_status"] = "extrait_rss"

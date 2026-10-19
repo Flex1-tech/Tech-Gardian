@@ -152,9 +152,28 @@ def generer_pdf(
             ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
         ]))
         bloc = [
-            Paragraph(f"{position}. {titre}", styles["article"]), meta_article, Spacer(1, 7),
-            Paragraph("<b>Résumé</b>", styles["normal"]), Paragraph(resume, styles["resume"]), ligne_lien,
+            Paragraph(f"{position}. {titre}", styles["article"]),
         ]
+        titre_orig = article.get("titre_original")
+        if titre_orig and str(titre_orig).strip() != str(article.get("titre")).strip():
+            bloc.append(Paragraph(f"<i>Titre original : {_texte_paragraphe(titre_orig)}</i>", styles["small"]))
+            bloc.append(Spacer(1, 4))
+
+        bloc.extend([
+            meta_article, Spacer(1, 7),
+            Paragraph("<b>Résumé</b>", styles["normal"]), Paragraph(resume, styles["resume"]),
+        ])
+
+        points_cles = article.get("points_cles")
+        if isinstance(points_cles, list) and points_cles:
+            points_html = "<br/>".join(f"• {_texte_paragraphe(p)}" for p in points_cles[:4])
+            bloc.extend([
+                Spacer(1, 3),
+                Paragraph("<b>Points clés</b>", styles["normal"]),
+                Paragraph(points_html, styles["resume"]),
+            ])
+
+        bloc.append(ligne_lien)
         if note_verification:
             bloc.extend([
                 Spacer(1, 4),
@@ -191,11 +210,22 @@ def generer_markdown(
         score = f"{article['score']}/100" if article["score"] is not None else "Non disponible"
         lignes.extend([
             f"## {position}. {article['titre']}", "",
+        ])
+        titre_orig = article.get("titre_original")
+        if titre_orig and str(titre_orig).strip() != str(article.get("titre")).strip():
+            lignes.extend([f"*(Titre original : {titre_orig})*", ""])
+        lignes.extend([
             f"- **Date :** {article['date'] or 'Date inconnue'}",
             f"- **Source :** {article['source'] or 'Source inconnue'}",
             f"- **Score de pertinence :** {score}", "",
             "### Résumé", "", article["resume"] or "Aucun résumé disponible.", "",
         ])
+        points_cles = article.get("points_cles")
+        if isinstance(points_cles, list) and points_cles:
+            lignes.extend(["### Points clés", ""])
+            for p in points_cles[:4]:
+                lignes.append(f"- {p}")
+            lignes.append("")
         note_verification = str(article.get("note_verification_pdf") or "").strip()
         if note_verification:
             lignes.extend(["### Note de vérification", "", note_verification, ""])

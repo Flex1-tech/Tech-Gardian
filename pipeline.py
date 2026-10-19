@@ -192,9 +192,10 @@ def generer_podcast_episode(prepared: dict, duree_cible_minutes: float = 3.0) ->
         except Exception as e:
             logger.warning(f"Génération Gemini échouée, passage en mode dégradé : {e}")
 
-    # Mode dégradé garanti conforme au contrat éditorial
+    # Mode dégradé garanti conforme au contrat éditorial (sans phrases répétitives)
     segments = []
-    max_arts = min(len(articles_prepares), 3)
+    nb_arts = len(articles_prepares)
+    max_arts = min(nb_arts, 5)
 
     for i in range(max_arts):
         pos = i + 1
@@ -202,22 +203,48 @@ def generer_podcast_episode(prepared: dict, duree_cible_minutes: float = 3.0) ->
         art = articles_prepares[i]
         titre = art.get("titre") or "Sujet"
         resume = art.get("resume") or "Avancée technologique dans le secteur de la santé."
+        points = art.get("points_cles") or []
+        chiffres = art.get("chiffres_importants") or []
+        limites = art.get("limites") or ""
+        source_nom = art.get("source") or "la source"
+
+        # Varier les formulations d'accroche de Camille selon l'index
+        if i == 0:
+            phrase_camille = f"Bonjour à tous et bienvenue dans Tech-Gardian. Nous ouvrons ce point de veille avec une avancée notable : {titre}. {resume[:180]}."
+        elif i == 1:
+            phrase_camille = f"Poursuivons notre tour d'horizon avec une seconde actualité majeure : {titre}. Selon {source_nom}, {resume[:180]}."
+        elif i == 2:
+            phrase_camille = f"Autre développement technologique marquant : {titre}. {resume[:180]}."
+        else:
+            phrase_camille = f"Regardons également les travaux rapportés sur : {titre}. {resume[:180]}."
+
+        # Construire une analyse technique ciblée pour Idriss basée sur les faits réels
+        if chiffres:
+            chiffres_str = ", ".join(chiffres[:3])
+            phrase_idriss = f"Sur le volet technique, les indicateurs chiffrés sont particulièrement instructifs : {chiffres_str}. L'enjeu d'ingénierie réside maintenant dans la reproductibilité et l'intégration opérationnelle."
+        elif points:
+            point_cle = points[0]
+            phrase_idriss = f"L'élément d'ingénierie le plus significatif ici concerne {point_cle}. Ce type de dispositif montre la maturation des architectures robotiques actuelles."
+        elif limites and "insuffisante" not in limites.lower():
+            phrase_idriss = f"D'un point de vue architectural, il convient de souligner : {limites}. Les validations en conditions réelles permettront de confirmer cette trajectoire."
+        else:
+            phrase_idriss = f"D'un point de vue technologique, cette démarche illustre bien l'essor des systèmes intelligents appliqués aux soins, avec un focus fort sur la précision du geste et la sécurité."
 
         seg = SegmentPodcast(
-            type_segment="developpement" if i > 0 else "introduction",
+            type_segment="introduction" if i == 0 else "developpement",
             sujet=titre[:100],
             sources_ids=[source_id],
             repliques=[
                 RepliquePodcast(
                     speaker_id="animateur_a",
                     speaker_name="Camille",
-                    texte=f"Aujourd'hui, nous explorons une avancée marquante : {titre}. {resume[:150]}.",
+                    texte=phrase_camille,
                     sources_ids=[source_id],
                 ),
                 RepliquePodcast(
                     speaker_id="animateur_b",
                     speaker_name="Idriss",
-                    texte=f"Tout à fait Camille. Il est crucial d'analyser la faisabilité clinique et les données concrètes derrière cette annonce.",
+                    texte=phrase_idriss,
                     sources_ids=[source_id],
                 ),
             ],
@@ -240,12 +267,12 @@ def generer_podcast_episode(prepared: dict, duree_cible_minutes: float = 3.0) ->
         titre_episode="Tech-Gardian : Robotique appliquée à la santé",
         sous_titre="Revue des innovations et avancées cliniques",
         resume_episode=synthese.resume_global if synthese else "Synthèse des innovations récentes en robotique médicale.",
-        duree_estimee_minutes=max(duree_estimee, 5.0),
+        duree_estimee_minutes=max(duree_estimee, 0.5),
         debit_mots_par_minute=145,
         sujets_principaux=["Robotique médicale", "Santé", "Chirurgie de précision"],
         segments=segments,
         sources=sources_episode,
-        conclusion="Restez connectés pour notre prochain point de veille technologique.",
+        conclusion="Merci de nous avoir suivis, et à très bientôt pour notre prochain rendez-vous de veille technologique.",
     )
 
     return {"mode": "degrade", "episode": episode}
