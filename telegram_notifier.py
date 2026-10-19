@@ -39,6 +39,8 @@ class Notifier:
         self.derniere_edition: float = 0.0
         self.message_progression_id: Optional[int] = None
         self.api_url = f"https://api.telegram.org/bot{self.token}"
+        self.dernier_code_erreur: Optional[int] = None
+        self.derniere_description_erreur: str = ""
 
     @property
     def est_actif(self) -> bool:
@@ -70,6 +72,8 @@ class Notifier:
                                 pass
 
                 resp = requests.post(url, data=data, files=files, timeout=30)
+                self.dernier_code_erreur = resp.status_code
+                self.derniere_description_erreur = resp.text if not resp.ok else ""
 
                 # Gestion du rate limit Telegram 429 (Too Many Requests)
                 if resp.status_code == 429:
@@ -104,6 +108,8 @@ class Notifier:
                 return resp.json()
 
             except requests.exceptions.RequestException as e:
+                self.dernier_code_erreur = None
+                self.derniere_description_erreur = str(e)
                 logger.warning(
                     f"Exception réseau Telegram ({endpoint}, tentative {tentative}/{max_tentatives}) : {e}"
                 )
@@ -112,6 +118,8 @@ class Notifier:
                     continue
                 return None
             except Exception as e:
+                self.dernier_code_erreur = None
+                self.derniere_description_erreur = str(e)
                 logger.warning(f"Exception réseau Telegram ({endpoint}, token {masquer_token(self.token)}) : {e}")
                 return None
 

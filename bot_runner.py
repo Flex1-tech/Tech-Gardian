@@ -413,10 +413,13 @@ class CloudflareKV:
 # GESTION AUDIO KOKORO-82M
 # ==============================================================================
 
-def generer_audio_si_active(podcast_script_path: Optional[Path]) -> Optional[Path]:
+def generer_audio_si_active(
+    podcast_script_path: Optional[Path],
+    output_dir: Optional[Path | str] = None,
+) -> Optional[Path]:
     """Déclenche la synthèse audio réelle via le moteur hexgrad/Kokoro-82M."""
     enable_audio = os.getenv("ENABLE_AUDIO", "1").strip().lower() in ("1", "true", "yes")
-    if not enable_audio or not podcast_script_path or not podcast_script_path.is_file():
+    if not enable_audio or not podcast_script_path or not Path(podcast_script_path).is_file():
         return None
 
     try:
@@ -424,7 +427,11 @@ def generer_audio_si_active(podcast_script_path: Optional[Path]) -> Optional[Pat
         with open(podcast_script_path, "r", encoding="utf-8") as f:
             script_data = json.load(f)
 
-        audio_file = generer_audio_podcast(script_data, OUTPUT_DIR / "podcast.mp3", autoriser_secours=True)
+        dossier = Path(output_dir) if output_dir else OUTPUT_DIR
+        dossier.mkdir(parents=True, exist_ok=True)
+        audio_dest = dossier / "podcast.mp3"
+
+        audio_file = generer_audio_podcast(script_data, audio_dest, autoriser_secours=True)
         if audio_file and audio_file.is_file() and audio_file.stat().st_size > 1024:
             logger.info(f"Podcast audio Kokoro-82M prêt : {audio_file} ({audio_file.stat().st_size} octets)")
             return audio_file
@@ -438,11 +445,17 @@ def generer_audio_si_active(podcast_script_path: Optional[Path]) -> Optional[Pat
 # VÉRIFICATION DU CACHE (< 6 HEURES)
 # ==============================================================================
 
-def verifier_cache_existant(age_max_heures: float = 6.0, cache_key: Optional[str] = None, mode: str = "report") -> Optional[dict]:
-    """Vérifie si un rapport récent existe dans output/ et est âgé de moins de 6h."""
-    pdf_path = OUTPUT_DIR / "rapport.pdf"
-    audio_path = OUTPUT_DIR / "podcast.mp3"
-    meta_path = OUTPUT_DIR / "meta.json"
+def verifier_cache_existant(
+    age_max_heures: float = 6.0,
+    cache_key: Optional[str] = None,
+    mode: str = "report",
+    output_dir: Optional[Path | str] = None,
+) -> Optional[dict]:
+    """Vérifie si un rapport récent existe dans le dossier de sortie et est âgé de moins de 6h."""
+    dossier = Path(output_dir) if output_dir else OUTPUT_DIR
+    pdf_path = dossier / "rapport.pdf"
+    audio_path = dossier / "podcast.mp3"
+    meta_path = dossier / "meta.json"
 
     if not meta_path.is_file():
         return None
@@ -479,8 +492,8 @@ def verifier_cache_existant(age_max_heures: float = 6.0, cache_key: Optional[str
         return {
             "age_heures": round(age_heures, 1),
             "pdf_path": pdf_path if pdf_path.is_file() else None,
-            "md_path": OUTPUT_DIR / "rapport.md",
-            "script_path": OUTPUT_DIR / "podcast_script.json",
+            "md_path": dossier / "rapport.md",
+            "script_path": dossier / "podcast_script.json",
             "audio_path": audio_path if audio_path.is_file() else None,
             "meta": meta,
         }
@@ -596,6 +609,8 @@ def diffuser_resultats(
 
     pdf_file = fichiers.get("pdf")
     audio_file = fichiers.get("audio")
+    pdf_path_obj = Path(pdf_file) if pdf_file and Path(pdf_file).is_file() else None
+    audio_path_obj = Path(audio_file) if audio_file and Path(audio_file).is_file() else None
 
     logger.info(f"Début diffusion ({mode}) vers {len(destinataires_propres)} destinataire(s)...")
 
@@ -618,10 +633,10 @@ def diffuser_resultats(
                         chat_id=chat_id,
                     )
                     # Repli sur fichier local si l'envoi par file_id échoue
-                    if not fid and isinstance(source_pdf, str) and isinstance(pdf_file, Path) and pdf_file.is_file():
+                    if not fid and isinstance(source_pdf, str) and pdf_path_obj:
                         logger.warning(f"Repli sur fichier PDF local pour le chat {chat_id}...")
                         fid = notifier.send_document(
-                            pdf_file,
+                            pdf_path_obj,
                             caption="📄 <b>Rapport PDF : Robotique appliquée à la santé</b>",
                             chat_id=chat_id,
                         )
@@ -653,10 +668,10 @@ def diffuser_resultats(
                         chat_id=chat_id,
                     )
                     # Repli sur fichier local si l'envoi par file_id échoue
-                    if not fid and isinstance(source_audio, str) and isinstance(audio_file, Path) and audio_file.is_file():
+                    if not fid and isinstance(source_audio, str) and audio_path_obj:
                         logger.warning(f"Repli sur fichier audio local pour le chat {chat_id}...")
                         fid = notifier.send_audio(
-                            audio_file,
+                            audio_path_obj,
                             caption=caption_audio,
                             chat_id=chat_id,
                         )
@@ -681,10 +696,10 @@ def diffuser_resultats(
                         caption="📄 <b>Rapport PDF : Robotique appliquée à la santé</b>",
                         chat_id=chat_id,
                     )
-                    if not fid and isinstance(source_pdf, str) and isinstance(pdf_file, Path) and pdf_file.is_file():
+                    if not fid and isinstance(source_pdf, str) and pdf_path_obj:
                         logger.warning(f"Repli sur PDF local (mode {mode}) pour {chat_id}...")
                         fid = notifier.send_document(
-                            pdf_file,
+                            pdf_path_obj,
                             caption="📄 <b>Rapport PDF : Robotique appliquée à la santé</b>",
                             chat_id=chat_id,
                         )
@@ -692,6 +707,7 @@ def diffuser_resultats(
                         cached_file_ids["pdf"] = fid
                         livre_pdf = True
 
+                livre_audio = False
                 if audio_file:
                     source_audio = cached_file_ids.get("audio", audio_file)
                     fid = notifier.send_audio(
@@ -699,15 +715,16 @@ def diffuser_resultats(
                         caption="🎧 <b>Épisode audio : Veille robotique et santé</b>",
                         chat_id=chat_id,
                     )
-                    if not fid and isinstance(source_audio, str) and isinstance(audio_file, Path) and audio_file.is_file():
+                    if not fid and isinstance(source_audio, str) and audio_path_obj:
                         logger.warning(f"Repli sur audio local (mode {mode}) pour {chat_id}...")
                         fid = notifier.send_audio(
-                            audio_file,
+                            audio_path_obj,
                             caption="🎧 <b>Épisode audio : Veille robotique et santé</b>",
                             chat_id=chat_id,
                         )
                     if fid:
                         cached_file_ids["audio"] = fid
+                        livre_audio = True
 
                 notifier.envoyer_recapitulatif(
                     nb_articles=recap_data.get("nb_articles", 0),
@@ -717,7 +734,18 @@ def diffuser_resultats(
                     ia_active=recap_data.get("ia_active", False),
                     chat_id=chat_id,
                 )
-                livre = livre_pdf
+                livre = livre_pdf or livre_audio
+
+            # Détection 403 via code de retour HTTP de Notifier
+            dernier_code = getattr(notifier, "dernier_code_erreur", None)
+            derniere_desc = getattr(notifier, "derniere_description_erreur", "")
+            if (dernier_code == 403 or "403" in derniere_desc or "bot was blocked" in derniere_desc.lower()) and not livre:
+                logger.info(f"Chat {chat_id} a bloqué le bot (HTTP 403) : retrait immédiat des abonnés.")
+                if kv and hasattr(kv, "supprimer_abonne"):
+                    try:
+                        kv.supprimer_abonne(chat_id)
+                    except Exception as ex_sup:
+                        logger.warning(f"Impossible de supprimer l'abonné {chat_id} : {ex_sup}")
 
             # Décompte du bilan
             if livre:
@@ -738,10 +766,11 @@ def diffuser_resultats(
             bilan["details"][chat_id] = f"erreur: {msg_err}"
             if "403" in msg_err or "bot was blocked" in msg_err.lower():
                 logger.info(f"Chat {chat_id} a bloqué le bot : retrait des abonnés.")
-                try:
-                    kv.supprimer_abonne(chat_id)
-                except Exception as ex_sup:
-                    logger.warning(f"Impossible de supprimer l'abonné {chat_id} : {ex_sup}")
+                if kv and hasattr(kv, "supprimer_abonne"):
+                    try:
+                        kv.supprimer_abonne(chat_id)
+                    except Exception as ex_sup:
+                        logger.warning(f"Impossible de supprimer l'abonné {chat_id} : {ex_sup}")
 
         statuts_livraison[chat_id] = livre
 
@@ -770,8 +799,19 @@ def orchestrer_run(
     queue_id: Optional[str] = None,
     cache_key: Optional[str] = None,
     kv: Optional[CloudflareKV] = None,
+    output_dir: Optional[Path | str] = None,
+    execution_id: Optional[str] = None,
 ) -> int:
     """Orchestre un run complet avec Architecture A (clés indépendantes et cache 6h)."""
+    # Dossier de sortie isolé par exécution pour éviter tout chevauchement en concurrence
+    if output_dir:
+        dossier_sortie = Path(output_dir)
+    elif execution_id:
+        dossier_sortie = OUTPUT_DIR / f"run_{execution_id}"
+    else:
+        dossier_sortie = OUTPUT_DIR
+    dossier_sortie.mkdir(parents=True, exist_ok=True)
+
     # Validation et bornage strict des paramètres
     try:
         limite = max(1, min(30, int(limite)))
@@ -784,7 +824,7 @@ def orchestrer_run(
         duree = 3.0
 
     import re
-    if chat_id and not re.match(r"^-?\d+$", str(chat_id).strip()):
+    if chat_id and not re.match(r"^(@?[A-Za-z0-9_-]{1,64}|-?\d+)$", str(chat_id).strip()):
         logger.warning(f"Identifiant chat_id invalide ignoré : {chat_id}")
         chat_id = None
 
@@ -908,7 +948,7 @@ def orchestrer_run(
 
     # 2. Vérification du cache local (< 6h) si non forcé
     if not force and mode != "podcast":
-        cache_info = verifier_cache_existant(age_max_heures=6.0, cache_key=cache_key, mode=mode)
+        cache_info = verifier_cache_existant(age_max_heures=6.0, cache_key=cache_key, mode=mode, output_dir=dossier_sortie)
         cache_complet = cache_info and cache_info.get("pdf_path") and cache_info["pdf_path"].is_file()
         if cache_complet:
             logger.info(f"Cache local valide trouvé ({cache_info['age_heures']}h). Envoi direct.")
@@ -965,6 +1005,7 @@ def orchestrer_run(
                 generer_rapport=(mode in ("report", "both")),
                 generer_podcast=(mode in ("podcast", "both")),
                 generer_audio=(mode in ("podcast", "both")),
+                output_dir=dossier_sortie,
             )
         except Exception as e:
             logger.exception("Échec critique du pipeline")
@@ -1001,7 +1042,7 @@ def orchestrer_run(
             if pipeline_res.get("podcast_audio_path") and Path(pipeline_res["podcast_audio_path"]).is_file():
                 audio_path = Path(pipeline_res["podcast_audio_path"])
             else:
-                audio_path = generer_audio_si_active(Path(pipeline_res["podcast_script_path"]))
+                audio_path = generer_audio_si_active(Path(pipeline_res["podcast_script_path"]), output_dir=dossier_sortie)
 
         # En mode podcast strict : si l'audio MP3 a échoué, déclarer l'échec et ne pas envoyer de PDF
         if mode == "podcast" and not audio_path:
@@ -1038,9 +1079,11 @@ def orchestrer_run(
         else:  # both / schedule
             if succes_rapport:
                 fichiers["pdf"] = Path(pipeline_res["pdf_path"])
-                fichiers["md"] = Path(pipeline_res["md_path"])
+                if pipeline_res.get("md_path") and Path(pipeline_res["md_path"]).is_file():
+                    fichiers["md"] = Path(pipeline_res["md_path"])
             if succes_podcast:
-                fichiers["script"] = Path(pipeline_res["podcast_script_path"])
+                if pipeline_res.get("podcast_script_path") and Path(pipeline_res["podcast_script_path"]).is_file():
+                    fichiers["script"] = Path(pipeline_res["podcast_script_path"])
                 if audio_path:
                     fichiers["audio"] = audio_path
 
@@ -1130,6 +1173,8 @@ def main():
     parser.add_argument("--force", action="store_true", help="Ignorer le cache et forcer la régénération")
     parser.add_argument("--queue-id", type=str, default=None, help="UUID de la demande dans la file KV")
     parser.add_argument("--cache-key", type=str, default=None, help="Clé de cache canonique du calcul")
+    parser.add_argument("--output-dir", type=str, default=None, help="Dossier de sortie dédié pour ce run")
+    parser.add_argument("--execution-id", type=str, default=None, help="Identifiant d'exécution unique pour isoler les sorties")
 
     args = parser.parse_args()
 
@@ -1142,6 +1187,8 @@ def main():
         force=args.force,
         queue_id=args.queue_id,
         cache_key=args.cache_key,
+        output_dir=args.output_dir,
+        execution_id=args.execution_id,
     )
     sys.exit(code_retour)
 

@@ -95,14 +95,20 @@ def collecter_et_traiter(
     return articles_finaux, statuts
 
 
-def generer_reports(articles: list, theme_nom: str, date_gen: Optional[datetime] = None) -> Tuple[str, str]:
-    """Génère les rapports PDF et Markdown."""
+def generer_reports(
+    articles: list,
+    theme_nom: str,
+    date_gen: Optional[datetime] = None,
+    output_dir: Optional[Path | str] = None,
+) -> Tuple[str, str]:
+    """Génère les rapports PDF et Markdown dans le répertoire spécifié ou OUTPUT_DIR."""
     if date_gen is None:
         date_gen = datetime.now()
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    pdf_path = OUTPUT_DIR / "rapport.pdf"
-    md_path = OUTPUT_DIR / "rapport.md"
+    dossier = Path(output_dir) if output_dir else OUTPUT_DIR
+    dossier.mkdir(parents=True, exist_ok=True)
+    pdf_path = dossier / "rapport.pdf"
+    md_path = dossier / "rapport.md"
 
     generer_pdf(articles, theme_nom, pdf_path, date_gen)
     generer_markdown(articles, theme_nom, md_path, date_gen)
@@ -278,8 +284,16 @@ def generer_podcast_episode(prepared: dict, duree_cible_minutes: float = 3.0) ->
     return {"mode": "degrade", "episode": episode}
 
 
-def sauvegarder_podcast_script(episode: EpisodePodcast, chemin: Path = OUTPUT_DIR / "podcast_script.json") -> Path:
+def sauvegarder_podcast_script(
+    episode: EpisodePodcast,
+    chemin: Optional[Path | str] = None,
+    output_dir: Optional[Path | str] = None,
+) -> Path:
     """Exporte l'épisode au format JSON exploitable pour la synthèse vocale."""
+    if chemin is None:
+        dossier = Path(output_dir) if output_dir else OUTPUT_DIR
+        chemin = dossier / "podcast_script.json"
+    chemin = Path(chemin)
     chemin.parent.mkdir(parents=True, exist_ok=True)
     donnees = {
         "titre_episode": episode.titre_episode,
@@ -322,9 +336,11 @@ def run_pipeline(
     duree_podcast_minutes: float = 3.0,
     generer_podcast: bool = True,
     generer_rapport: bool = True,
+    output_dir: Optional[Path | str] = None,
 ) -> Dict[str, Any]:
     """Exécute le pipeline de Tech-Gardian avec sauvegarde des métadonnées."""
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    dossier_sortie = Path(output_dir) if output_dir else OUTPUT_DIR
+    dossier_sortie.mkdir(parents=True, exist_ok=True)
     result = {
         "success": False,
         "articles_count": 0,
@@ -361,7 +377,7 @@ def run_pipeline(
             return result
 
         # Écriture de resultats_veille.json
-        res_veille_path = OUTPUT_DIR / "resultats_veille.json"
+        res_veille_path = dossier_sortie / "resultats_veille.json"
         with open(res_veille_path, "w", encoding="utf-8") as f:
             json.dump({
                 "date_execution": datetime.now(timezone.utc).isoformat(),
@@ -399,7 +415,7 @@ def run_pipeline(
         if generer_rapport:
             if progress_callback:
                 progress_callback("rapports_debut", {})
-            pdf_path, md_path = generer_reports(articles_pour_rapport, theme_nom)
+            pdf_path, md_path = generer_reports(articles_pour_rapport, theme_nom, output_dir=dossier_sortie)
             result["pdf_path"] = pdf_path
             result["md_path"] = md_path
             if progress_callback:
@@ -421,13 +437,13 @@ def run_pipeline(
                     ep = podcast_res["episode"]
                     result["podcast_episode"] = ep
                     result["podcast_mode"] = podcast_res.get("mode")
-                    script_path = sauvegarder_podcast_script(ep)
+                    script_path = sauvegarder_podcast_script(ep, output_dir=dossier_sortie)
                     result["podcast_script_path"] = str(script_path)
 
                     if generer_audio:
                         try:
                             from podcast_generator import generer_audio_podcast
-                            audio_path = generer_audio_podcast(ep, OUTPUT_DIR / "podcast.mp3")
+                            audio_path = generer_audio_podcast(ep, dossier_sortie / "podcast.mp3")
                             result["podcast_audio_path"] = str(audio_path)
                         except Exception as err_audio:
                             logger.warning(f"Audio Kokoro-82M indisponible : {err_audio}")
@@ -446,7 +462,7 @@ def run_pipeline(
                 })
 
         # Sauvegarde de meta.json
-        meta_path = OUTPUT_DIR / "meta.json"
+        meta_path = dossier_sortie / "meta.json"
         now_utc = datetime.now(timezone.utc)
         meta_data = {
             "generated_at": now_utc.isoformat(),
