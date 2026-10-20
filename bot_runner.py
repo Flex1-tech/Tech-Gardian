@@ -464,6 +464,11 @@ def verifier_cache_existant(
         with open(meta_path, "r", encoding="utf-8") as f:
             meta = json.load(f)
 
+        # Invalidation si version de schéma antérieure ou non francisée (garantie anti-anglais)
+        if meta.get("schema_version") != "2.0-fr":
+            logger.info("Cache ignoré : version de schéma antérieure ou non francisée (schema_version != '2.0-fr').")
+            return None
+
         if cache_key and meta.get("cache_key") and meta.get("cache_key") != cache_key:
             return None
 

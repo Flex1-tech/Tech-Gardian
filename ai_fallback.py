@@ -35,6 +35,13 @@ DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 DEFAULT_MISTRAL_MODEL = "mistral-small-latest"
 DEFAULT_GROQ_MODEL = "llama-3.1-8b-instant"
 
+DEFAULT_SYSTEM_INSTRUCTION = (
+    "Tu es un rédacteur et analyste expert en veille technologique et scientifique. "
+    "Tu rédiges STRICTEMENT et EXCLUSIVEMENT en français de haute qualité, clair, rigoureux et naturel. "
+    "Tous les résumés, synthèses, dialogues et points clés doivent être en français. "
+    "Aucun passage en anglais ne doit être conservé, à l'exception stricte des noms propres d'entreprises, de produits et des acronymes techniques officiels."
+)
+
 MAX_TENTATIVES_PAR_FOURNISSEUR = 3
 
 
@@ -181,9 +188,8 @@ def _appeler_gemini(
         "response_mime_type": "application/json",
         "response_schema": schema,
         "temperature": temperature,
+        "system_instruction": system_instruction or DEFAULT_SYSTEM_INSTRUCTION,
     }
-    if system_instruction:
-        config_kwargs["system_instruction"] = system_instruction
 
     config = types.GenerateContentConfig(**config_kwargs)
 
@@ -227,13 +233,11 @@ def _appeler_mistral(
         f"{json.dumps(schema.model_json_schema(), ensure_ascii=False)}"
     )
 
-    messages = []
-    if system_instruction:
-        messages.append({"role": "system", "content": system_instruction + consigne_schema})
-    else:
-        messages.append({"role": "system", "content": "Tu es un assistant expert qui répond exclusivement en JSON." + consigne_schema})
-
-    messages.append({"role": "user", "content": prompt})
+    sys_inst = system_instruction or DEFAULT_SYSTEM_INSTRUCTION
+    messages = [
+        {"role": "system", "content": sys_inst + consigne_schema},
+        {"role": "user", "content": prompt},
+    ]
 
     response = client.chat.complete(
         model=model,
@@ -271,13 +275,11 @@ def _appeler_groq(
         f"{json.dumps(schema.model_json_schema(), ensure_ascii=False)}"
     )
 
-    messages = []
-    if system_instruction:
-        messages.append({"role": "system", "content": system_instruction + consigne_schema})
-    else:
-        messages.append({"role": "system", "content": "Tu es un assistant expert qui répond exclusivement en JSON." + consigne_schema})
-
-    messages.append({"role": "user", "content": prompt})
+    sys_inst = system_instruction or DEFAULT_SYSTEM_INSTRUCTION
+    messages = [
+        {"role": "system", "content": sys_inst + consigne_schema},
+        {"role": "user", "content": prompt},
+    ]
 
     response = client.chat.completions.create(
         model=model,

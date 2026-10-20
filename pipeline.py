@@ -24,6 +24,7 @@ from processor import finaliser, traiter
 from resume_generator import generer_resumes, generer_synthese_globale
 from rss_collector import collecter, enrichir
 from scoring import normaliser_texte
+from language_validator import assainir_article_pour_rapport
 
 logger = logging.getLogger(__name__)
 
@@ -206,7 +207,7 @@ def generer_podcast_episode(prepared: dict, duree_cible_minutes: float = 3.0) ->
     for i in range(max_arts):
         pos = i + 1
         source_id = f"article:article-local-{pos:05d}"
-        art = articles_prepares[i]
+        art = assainir_article_pour_rapport(articles_prepares[i])
         titre = art.get("titre") or "Sujet"
         resume = art.get("resume") or "Avancée technologique dans le secteur de la santé."
         points = art.get("points_cles") or []
@@ -400,13 +401,18 @@ def run_pipeline(
                 if progress_callback:
                     progress_callback("resumes_gemini_fin", {})
             except Exception as e:
-                logger.warning(f"Résumés Gemini échoués, repli résumés RSS : {e}")
+                logger.warning(f"Résumés Gemini échoués, repli résumés sécurisés français : {e}")
                 result["ia_resumes_disponibles"] = False
+                articles_pour_rapport = [assainir_article_pour_rapport(a) for a in articles_trates]
                 if progress_callback:
                     progress_callback("resumes_gemini_fallback", {"erreur": str(e)})
         else:
+            articles_pour_rapport = [assainir_article_pour_rapport(a) for a in articles_trates]
             if progress_callback:
                 progress_callback("resumes_gemini_skip", {})
+
+        # Assainissement défensif global pour garantir un contenu 100% français
+        articles_pour_rapport = [assainir_article_pour_rapport(a) for a in articles_pour_rapport]
 
         theme_obj = config["themes"].get(theme, {})
         theme_nom = theme_obj.get("nom", "Robotique appliquée à la santé")
@@ -465,6 +471,7 @@ def run_pipeline(
         meta_path = dossier_sortie / "meta.json"
         now_utc = datetime.now(timezone.utc)
         meta_data = {
+            "schema_version": "2.0-fr",
             "generated_at": now_utc.isoformat(),
             "timestamp": now_utc.timestamp(),
             "articles_count": len(articles_trates),
